@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+DerivedData/
+xcuserdata/
+*.app/
+*.zip
+*.sha256
+*.p12
+*.p8
+*.key
+*.mobileprovision
+*.provisionprofile
+.env*
+outputs/
