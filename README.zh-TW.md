@@ -17,7 +17,7 @@
 
 **GitHub 不提供建置好的 App 或 App ZIP 下載。請在自己的 Mac 上，從原始碼自行建置 ScreenSnip。** 下方指令中的 ZIP 會在本機建置時產生，再解壓縮安裝 App。GitHub 的「Download ZIP」提供的是原始碼，也需要自行建置。
 
-請在自己的 Mac 上從原始碼建置。需要 macOS，以及含 macOS 14 以上 SDK 的 Xcode Command Line Tools。請先開啟「應用程式 → 工具程式 → 終端機」，輸入下列指令並按 Return。若出現安裝視窗，請等工具安裝完成後再繼續。已安裝工具時可略過這一步。
+**不需要安裝完整的 Xcode，只需安裝含 macOS 14 以上 SDK 的 Xcode Command Line Tools（命令列工具），即可在自己的 Mac 上建置 ScreenSnip。** 建置完成後，直接開啟 App 即可使用，不需要啟動任何開發工具。請先開啟「應用程式 → 工具程式 → 終端機」，輸入下列指令並按 Return。若出現安裝視窗，請等工具安裝完成後再繼續。已安裝工具時可略過這一步。
 
 ```sh
 xcode-select --install

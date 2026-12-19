@@ -17,7 +17,7 @@ The screenshot uses made-up data.
 
 **GitHub does not provide a prebuilt App or App ZIP download. You must build ScreenSnip from source on your own Mac.** The ZIP referenced in the commands below is generated locally during the build and then extracted to install the app. GitHub’s “Download ZIP” contains source code, which also needs to be built.
 
-Build the app from source on your Mac. You need macOS and Xcode Command Line Tools with a macOS 14 or newer SDK. Open Terminal in Applications → Utilities, run the following command and wait for installation to finish before continuing. Skip this step if the tools are already installed.
+**You do not need to install the full Xcode app. Xcode Command Line Tools with a macOS 14 or newer SDK are sufficient to build ScreenSnip on your Mac.** Once built, ScreenSnip runs as a standalone app without opening any developer tools. Open Terminal in Applications → Utilities, run the following command and wait for installation to finish before continuing. Skip this step if the tools are already installed.
 
 ```sh
 xcode-select --install
