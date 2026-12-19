@@ -17,20 +17,42 @@
 
 **GitHub 不提供建置好的 App 或 App ZIP 下載。請在自己的 Mac 上，從原始碼自行建置 ScreenSnip。** 下方指令中的 ZIP 會在本機建置時產生，再解壓縮安裝 App。GitHub 的「Download ZIP」提供的是原始碼，也需要自行建置。
 
-請在自己的 Mac 上從原始碼建置。需要 macOS，以及含 macOS 14 以上 SDK 的 Xcode Command Line Tools。安裝工具請執行
+請在自己的 Mac 上從原始碼建置。需要 macOS，以及含 macOS 14 以上 SDK 的 Xcode Command Line Tools。請先開啟「應用程式 → 工具程式 → 終端機」，輸入下列指令並按 Return。若出現安裝視窗，請等工具安裝完成後再繼續。已安裝工具時可略過這一步。
 
 ```sh
 xcode-select --install
 ```
 
-接著取得原始碼、建置，並將 App 放進「應用程式」。
+### 取得原始碼
+
+以下兩種方式擇一。
+
+**從 GitHub 下載原始碼 ZIP**
+
+1. 在本專案頁面按「Code → Download ZIP」。
+2. 到 Finder 的「下載項目」，雙擊下載的 ZIP 解壓縮。
+3. 預設會產生「ScreenSnip-main」資料夾。回到「終端機」，執行下列指令，切換到這個資料夾。
+
+```sh
+cd ~/Downloads/ScreenSnip-main
+```
+
+若存放位置或資料夾名稱不同，可以先輸入 `cd `（最後留一個空白），將解壓縮後的資料夾拖進終端機，再按 Return。請進入包含 `Mac`、`Shared` 和 README 的專案資料夾。
+
+**使用 Git 取得原始碼**
+
+在終端機執行
 
 ```sh
 git clone https://github.com/andiran/ScreenSnip.git
+cd ScreenSnip
 ```
 
+### 建置與開啟
+
+完成上面任一方式後，在同一個終端機視窗執行
+
 ```sh
-cd ScreenSnip
 mkdir -p .build
 zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-1.0.zip"
 ditto -x -k .build/ScreenSnip-Mac-1.0.zip /Applications
@@ -38,7 +60,7 @@ ditto -x -k .build/ScreenSnip-Mac-1.0.zip /Applications
 
 從「應用程式」開啟「截圖遮蔽」。啟動後不會自動開啟編輯器。點一下 Dock 的「截圖遮蔽」圖示即可開啟編輯器，也可以從選單列的取景框圖示截圖。關閉視窗後，兩個圖示都會保留。首次截圖時依系統提示允許螢幕錄製，必要時重新啟動 App。
 
-更新時請先結束 App，在 ScreenSnip 資料夾執行 `git pull`，再重複建置指令。建置採用本機臨時簽章，macOS 可能再次要求螢幕錄製權限。若更新後無法截圖，請在「系統設定」的螢幕錄製清單移除「截圖遮蔽」後重新允許。
+更新時請先結束 App。使用 Git 取得原始碼的人，在專案資料夾執行 `git pull`，再重複建置指令。使用「Download ZIP」的人，請重新下載最新版原始碼、解壓縮並進入新的資料夾，再重複建置指令，這種方式不適用 `git pull`。建置採用本機臨時簽章，macOS 可能再次要求螢幕錄製權限。若更新後無法截圖，請在「系統設定」的螢幕錄製清單移除「截圖遮蔽」後重新允許。
 
 ## 切換語言
 

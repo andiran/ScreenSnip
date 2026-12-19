@@ -17,20 +17,42 @@ The screenshot uses made-up data.
 
 **GitHub does not provide a prebuilt App or App ZIP download. You must build ScreenSnip from source on your own Mac.** The ZIP referenced in the commands below is generated locally during the build and then extracted to install the app. GitHub’s “Download ZIP” contains source code, which also needs to be built.
 
-Build the app from source on your Mac. You need macOS and Xcode Command Line Tools with a macOS 14 or newer SDK. To install the tools run
+Build the app from source on your Mac. You need macOS and Xcode Command Line Tools with a macOS 14 or newer SDK. Open Terminal in Applications → Utilities, run the following command and wait for installation to finish before continuing. Skip this step if the tools are already installed.
 
 ```sh
 xcode-select --install
 ```
 
-Clone the source, build it and copy the app to Applications.
+### Get the source
+
+Choose either method.
+
+**Download the source ZIP from GitHub**
+
+1. On this repository’s page, select **Code → Download ZIP**.
+2. Open Downloads in Finder and double-click the ZIP to extract it.
+3. The default folder name is **ScreenSnip-main**. In Terminal, enter that folder.
+
+```sh
+cd ~/Downloads/ScreenSnip-main
+```
+
+If the folder name or location differs, type `cd ` with a trailing space, drag the extracted folder into Terminal and press Return. Use the project folder containing `Mac`, `Shared` and the README.
+
+**Clone with Git**
+
+Run in Terminal
 
 ```sh
 git clone https://github.com/andiran/ScreenSnip.git
+cd ScreenSnip
 ```
 
+### Build and launch
+
+After either method, run the following in the same Terminal window.
+
 ```sh
-cd ScreenSnip
 mkdir -p .build
 zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-1.0.zip"
 ditto -x -k .build/ScreenSnip-Mac-1.0.zip /Applications
@@ -38,7 +60,7 @@ ditto -x -k .build/ScreenSnip-Mac-1.0.zip /Applications
 
 Launch 截圖遮蔽.app from Applications. The app starts without an editor window. Click its Dock icon to open the editor or use the viewfinder in the menu bar. Both icons stay available after you close the window. Allow screen recording when prompted and relaunch if requested.
 
-To update, quit the app, run `git pull` in the ScreenSnip folder and repeat the build commands. The build uses an ad hoc signature, so macOS may ask for screen recording access again. If capture fails after an update, remove 截圖遮蔽 from the Screen Recording list in System Settings and allow it again.
+To update, quit the app. If you cloned with Git, run `git pull` in the project folder and repeat the build commands. If you used Download ZIP, download the latest source again, extract it, enter the new folder and repeat the build commands. The Download ZIP method does not support `git pull`. The build uses an ad hoc signature, so macOS may ask for screen recording access again. If capture fails after an update, remove 截圖遮蔽 from the Screen Recording list in System Settings and allow it again.
 
 ## Switch languages
 
