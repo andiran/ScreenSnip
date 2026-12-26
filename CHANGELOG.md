@@ -1,5 +1,66 @@
 # Changelog · 版本紀錄
 
+## 2.1.5
+
+- Press Return to copy and keep editing, or Escape to cancel. Keep toolbar icons and labels separated when switching languages.
+
+## 2.1.4
+
+- Choose Copy Only to keep editing the current image after copying.
+
+## 2.1.3
+
+- Ask before copying and discarding an image. Cancel keeps the clipboard and editor unchanged.
+
+## 2.1.2
+
+- Hide the editor after copying any image successfully. Discard only the copied document and keep other edits in memory.
+
+## 2.1
+
+- Choose one of seven solid colors, a custom color or a pixel from the current image.
+- Use the saved RGB color for manual and smart redaction. Ignore alpha and replay the original color on redo.
+
+## 2.0
+
+- Keep multiple documents and combine flattened images in opening order.
+- Add manual scrolling with automatic overlap detection, GIF and silent H.264 MP4 recording.
+- Add release packaging and an optional external updater for Developer ID builds.
+
+## 1.5
+
+- Preview size, padding, rounded corners, shadow and gradient backgrounds before saving, copying or sharing.
+- Export PNG, JPEG or TIFF and open the native macOS share picker.
+- Add optional session-only capture history with count and memory limits.
+
+## 1.4
+
+- Recognize text locally with Vision and copy selected text or the full result.
+- Review face and sensitive text candidates before applying a batch of solid masks.
+- Test matching, coordinate conversion, batch undo and redo, and optional Vision recognition.
+
+## 1.3
+
+- Capture a selected window or repeat the last selected area. Choose a cancellable 3, 5 or 10 second delay.
+- Configure global shortcuts and choose Edit, Copy, Pin or Save PNG after capture.
+- Pin multiple flattened images with zoom, opacity, click-through, copy and close controls.
+- Add preference, region validation, pin, timer and synthetic window tests.
+
+## 1.2
+
+- Add arrows, rectangles, ellipses, single-line text, numbered badges, pen and translucent highlighter.
+- Select, move, recolor, restyle or delete marks. Double-click a text label to revise it.
+- Share undo and redo across drawings, crops and redaction. Copy and Save render a flattened PNG.
+- Add bilingual tool hints, single-key shortcuts and tests for mark placement, clipping, redaction order and export.
+
+## 1.1
+
+- Open, paste or drop one local image. Import supports PNG, JPEG, HEIC/HEIF and TIFF with orientation correction and size checks.
+- Redo edits and crops with Command + Shift + Z. A new edit clears the redo branch.
+- Add a bilingual empty editor with Open and Paste actions.
+- Separate the canvas, scaling, editor tools, hotkeys and image inputs. Compile the production layout code directly in tests.
+- Add import, history, selection, AppKit and performance checks.
+
 ## 1.0
 
 Initial release.

@@ -14,7 +14,7 @@ app="$stage/截圖遮蔽.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 for arch in arm64 x86_64; do
     xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -module-cache-path "${SCREENSNIP_CACHE:-$stage}/cache-$arch" -target "$arch-apple-macos13" -O \
-        "$root/Shared/RedactionImage.swift" "$root/Mac/RegionCapture.swift" "$root/Mac/Language.swift" "$root/Mac/main.swift" -o "$stage/$arch"
+        "$root"/Shared/*.swift "$root"/Mac/*.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/ScreenSnip"
 chmod 755 "$app/Contents/MacOS/ScreenSnip"
