@@ -1,23 +1,23 @@
 # ScreenSnip · 截圖遮蔽
 
-截圖、遮住個資，安心分享
+Capture, redact and share on macOS.
 
 [繁體中文](README.zh-TW.md) · [Privacy](#privacy) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
 
 A native macOS menu bar app for capturing a screen region, covering sensitive details and sharing a flattened PNG. It runs on Apple silicon and Intel Macs with macOS 13 or later. The interface supports Traditional Chinese (Taiwan) and English. On first launch it follows your system language: Chinese systems get Traditional Chinese, all others get English.
 
-<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip editor with the email, phone and address of a made-up record covered in black">
+<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip editor with the email, phone and booking reference of a made-up record covered in black">
 
 The screenshot uses made-up data.
 
+**[Download v2.1.5 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip)** · [Release notes](docs/releases/v2.1.5.md) · [MIT license](LICENSE)
+
 > [!IMPORTANT]
-> Builds use a local ad hoc signature and are not signed with a Developer ID or notarized by Apple.
+> This is a source-only release. Build it on your Mac. The build script creates a separate ZIP containing a locally signed app with an ad hoc signature, without Developer ID signing or Apple notarization.
 
 ## Get started
 
-**GitHub does not provide a prebuilt App or App ZIP download. You must build ScreenSnip from source on your own Mac.** The ZIP referenced in the commands below is generated locally during the build and then extracted to install the app. GitHub’s “Download ZIP” contains source code, which also needs to be built.
-
-**You do not need to install the full Xcode app. Xcode Command Line Tools with a macOS 14 or newer SDK are sufficient to build ScreenSnip on your Mac.** Once built, ScreenSnip runs as a standalone app without opening any developer tools. Open Terminal in Applications → Utilities, run the following command and wait for installation to finish before continuing. Skip this step if the tools are already installed.
+Run on macOS 13 or later on Apple silicon or Intel. Build with Xcode Command Line Tools including a macOS 14 or newer SDK. Full Xcode is optional. The verified toolchain uses Swift 6.2.1 and the macOS 26.1 SDK. If the tools are missing, run the command below in Terminal and wait for installation to finish.
 
 ```sh
 xcode-select --install
@@ -29,12 +29,12 @@ Choose either method.
 
 **Download the source ZIP from GitHub**
 
-1. On this repository’s page, select **Code → Download ZIP**.
+1. Download the [v2.1.5 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip).
 2. Open Downloads in Finder and double-click the ZIP to extract it.
-3. The default folder name is **ScreenSnip-main**. In Terminal, enter that folder.
+3. The default folder name is **ScreenSnip-2.1.5**. In Terminal, enter that folder.
 
 ```sh
-cd ~/Downloads/ScreenSnip-main
+cd ~/Downloads/ScreenSnip-2.1.5
 ```
 
 If the folder name or location differs, type `cd ` with a trailing space, drag the extracted folder into Terminal and press Return. Use the project folder containing `Mac`, `Shared` and the README.
@@ -44,7 +44,7 @@ If the folder name or location differs, type `cd ` with a trailing space, drag t
 Run in Terminal
 
 ```sh
-git clone https://github.com/andiran/ScreenSnip.git
+git clone --branch v2.1.5 https://github.com/andiran/ScreenSnip.git
 cd ScreenSnip
 ```
 
@@ -55,16 +55,16 @@ After either method, run the following in the same Terminal window.
 ```sh
 mkdir -p .build
 zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.1.5.zip"
-ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip /Applications
+ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip .build/
 ```
 
-Launch 截圖遮蔽.app from Applications. The app starts without an editor window. Click its Dock icon to open the editor or use the viewfinder in the menu bar. Both icons stay available after you close the window. Allow screen recording when prompted and relaunch if requested.
+Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier version before replacing it. Launch the app from Applications, then click its Dock icon for the editor or use the menu bar viewfinder to capture. Allow screen recording when prompted and relaunch if requested. A new local build may require permission again.
 
-To update, quit the app. If you cloned with Git, run `git pull` in the project folder and repeat the build commands. If you used Download ZIP, download the latest source again, extract it, enter the new folder and repeat the build commands. The Download ZIP method does not support `git pull`. The build uses an ad hoc signature, so macOS may ask for screen recording access again. If capture fails after an update, remove 截圖遮蔽 from the Screen Recording list in System Settings and allow it again.
+**Updating** — Download the new tag and follow its build instructions. The Git example checks out a tag in detached HEAD mode. With a clean working tree, run `git fetch --tags` and then `git switch --detach <new-tag>`, replacing the placeholder with the new tag.
 
 ## Switch languages
 
-In the editor toolbar, open the language picker immediately to the left of Copy and choose **English** or **繁體中文（台灣）**.
+In the editor toolbar, open the language picker near the Copy button and choose **English** or **繁體中文（台灣）**.
 
 You can also click the viewfinder in the Mac menu bar, then choose **語言 / Language → English** or **繁體中文（台灣）**. With the editor open, the same submenu is available in the app menu.
 
@@ -97,11 +97,9 @@ For scrolling captures, exclude sticky headers and scroll down slowly by hand wi
 
 Recording starts after selection. Move the floating controls as needed. Finish to choose a destination or cancel to discard. GIF supports up to 15 seconds, 800 px longest side and 8 fps. Silent H.264 MP4 supports up to 10 minutes, 1920 px longest side and 24 fps. Recordings are not redacted. Temporary files are removed on normal completion or cancellation. Run `zsh Tests/run.sh --appkit --vision --window-check --recording` for synthetic encoding and test-window checks.
 
-### Releases and updates
+### Source updates
 
-Maintainers with a Developer ID Application identity and notary profile can run `zsh Mac/release.sh KEYCHAIN_PROFILE` to test, build, sign, notarize and verify. Increment CFBundleVersion for each release. Publish the verified ScreenSnip-Mac.zip and checksum from .build/releases as GitHub release assets separately.
-
-View Updates opens GitHub Releases. Automatic updates are off by default. For a signed release in /Applications, run `zsh Mac/automatic-updates.sh enable` to install a daily per-user LaunchAgent or use `disable` to remove it. The external helper downloads from GitHub while the app is closed and checks the matching Developer ID team, bundle ID, system assessment and increasing build number before replacing it. Local ad hoc builds require source updates.
+View Updates opens [GitHub Releases](https://github.com/andiran/ScreenSnip/releases). Source builds require manual updates. The signing, notarization and automatic update scripts are reserved for future binary distribution. Skip them for this version.
 
 ## Style and share
 
@@ -166,7 +164,7 @@ Open one PNG, JPEG, HEIC/HEIF or TIFF, paste an image or drop a file onto the ca
 
 The menu bar option Clear Image on Close defaults to on. Closing releases the current image and undo history. Turning it off keeps both available via Show Editor. Save PNG closes the active document. The editor closes after the last document. Minimizing keeps the session open.
 
-Before clearing, replacing or quitting with an unexported image, choose save, cancel or discard. A successful copy also counts as export. Save a file if you need a lasting copy. Editing, undoing or redoing reactivates the prompt. A new edit after undo clears redo. Redo replays commands without storing additional image buffers.
+Before clearing, replacing or quitting with an unexported image, choose save, cancel or discard. Copy Only preserves the current unsaved state. Save a file if you need a lasting copy. Editing, undoing or redoing reactivates the prompt. A new edit after undo clears redo. Redo replays commands without storing additional image buffers.
 
 Undo retains up to 30 operations and an estimated 128 MiB of pixel data, evicting the oldest entries first. An oversized edit clears previous history and cannot itself be undone. The editor warns after such an edit. This budget excludes the current image and temporary rendering buffers.
 
@@ -184,7 +182,9 @@ Tests use synthetic pixels and do not capture your desktop. On macOS 14.4 or lat
 
 ## Privacy
 
-- **Capture** — The app requests screen recording access on capture. It uses ScreenCaptureKit with audio disabled. The macOS 13 fallback starts a short stream for one frame. Capture begins from a user action. Screenshots are processed in memory.
+OCR and privacy detection run locally and can miss sensitive details. Review the output before sharing. Optional capture history retains unredacted originals. Recordings, saved files and shared copies survive closing the editor.
+
+- **Capture** — Screen capture and recording require screen recording access. It uses ScreenCaptureKit with audio disabled. The macOS 13 fallback starts a short stream for one frame. Capture begins from a user action. Screenshots are processed in memory.
 - **Retention** — The app stores the language, close preferences, shortcuts, delay and capture action in local user defaults. Undo data may include unredacted pixels. Closing the editor releases the document by default. Turning off the preference, minimizing or hiding retains it. Quitting ends the session. Releasing references does not guarantee secure erasure of memory or OS snapshots.
 - **Sharing** — Copy requests a local-only clipboard. Other local software may read or retain copied images. Save writes a flattened PNG to your selected destination. Synced folders may upload files. Closing leaves clipboard contents and saved files untouched.
 - **Network** — The app has no analytics, account system, upload service or network entitlements. The separate, optional maintainer script for notarization sends the packaged app to Apple. It is never run by the screenshot app.
@@ -199,7 +199,7 @@ Check that both the Dock and menu bar icons appear at launch. Close the editor, 
 2. Edit a sample, copy and reopen the PNG. Inspect solid edges, crop, undo, zoom and fit.
 3. Close an unexported capture with clearing enabled. Cancel, cancel a save, then try an unwritable destination. Verify the image survives each cancellation or failure. Discard and reopen the editor. It should be empty.
 4. Disable automatic clearing. Close, reopen and undo. Quit with edits and cancel. Repeat, save successfully and check the resulting PNG. Relaunch and check preference persistence.
-5. Copy, close and reopen with clearing enabled. Verify an empty editor. Check the clipboard separately with dummy data.
+5. Confirm Cancel leaves the clipboard untouched and Return copies while preserving edits. After Copy and Delete, reopen the editor and check that only the copied document was removed.
 
 ## License
 

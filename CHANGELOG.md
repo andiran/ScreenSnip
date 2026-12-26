@@ -2,26 +2,44 @@
 
 ## 2.1.5
 
+確認複製時按 Enter 只複製並繼續編輯，按 Esc 取消。改善中英文工具列間距。
+
 - Press Return to copy and keep editing, or Escape to cancel. Keep toolbar icons and labels separated when switching languages.
 
 ## 2.1.4
+
+新增「只複製」，保留目前圖片和編輯紀錄。
 
 - Choose Copy Only to keep editing the current image after copying.
 
 ## 2.1.3
 
+複製並刪除前先詢問，取消時保留剪貼簿和圖片。
+
 - Ask before copying and discarding an image. Cancel keeps the clipboard and editor unchanged.
 
 ## 2.1.2
 
+所有圖片來源都支援複製成功後隱藏編輯器，只移除目前文件。
+
 - Hide the editor after copying any image successfully. Discard only the copied document and keep other edits in memory.
 
+## 2.1.1
+
+複製截圖成功後清除該截圖和對應歷史，沒有其他文件時關閉編輯器。
+
+- Discard the current capture and its matching history entry after a successful copy. Close the editor if no other document remains.
+
 ## 2.1
+
+實色遮蔽支援預設色、自訂顏色與圖片取色。
 
 - Choose one of seven solid colors, a custom color or a pixel from the current image.
 - Use the saved RGB color for manual and smart redaction. Ignore alpha and replay the original color on redo.
 
 ## 2.0
+
+新增多文件編輯、圖片拼接、手動捲動擷取，以及無聲 GIF 和 MP4 錄製。
 
 - Keep multiple documents and combine flattened images in opening order.
 - Add manual scrolling with automatic overlap detection, GIF and silent H.264 MP4 recording.
@@ -29,17 +47,23 @@
 
 ## 1.5
 
+新增美化預覽、分享、多格式匯出及選用的截圖歷史。
+
 - Preview size, padding, rounded corners, shadow and gradient backgrounds before saving, copying or sharing.
 - Export PNG, JPEG or TIFF and open the native macOS share picker.
 - Add optional session-only capture history with count and memory limits.
 
 ## 1.4
 
+新增本機文字辨識、人臉與敏感資訊偵測及批次遮蔽。
+
 - Recognize text locally with Vision and copy selected text or the full result.
 - Review face and sensitive text candidates before applying a batch of solid masks.
 - Test matching, coordinate conversion, batch undo and redo, and optional Vision recognition.
 
 ## 1.3
+
+新增視窗截圖、重複擷取、倒數計時、快捷鍵設定及圖片置頂。
 
 - Capture a selected window or repeat the last selected area. Choose a cancellable 3, 5 or 10 second delay.
 - Configure global shortcuts and choose Edit, Copy, Pin or Save PNG after capture.
@@ -48,12 +72,16 @@
 
 ## 1.2
 
+新增七種標註工具，支援編輯、復原與合併匯出。
+
 - Add arrows, rectangles, ellipses, single-line text, numbered badges, pen and translucent highlighter.
 - Select, move, recolor, restyle or delete marks. Double-click a text label to revise it.
 - Share undo and redo across drawings, crops and redaction. Copy and Save render a flattened PNG.
 - Add bilingual tool hints, single-key shortcuts and tests for mark placement, clipping, redaction order and export.
 
 ## 1.1
+
+支援匯入、貼上、拖放、重做及雙語空白編輯器。
 
 - Open, paste or drop one local image. Import supports PNG, JPEG, HEIC/HEIF and TIFF with orientation correction and size checks.
 - Redo edits and crops with Command + Shift + Z. A new edit clears the redo branch.
