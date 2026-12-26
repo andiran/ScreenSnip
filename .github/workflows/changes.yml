@@ -1,0 +1,36 @@
+name: Classify changes
+
+on:
+  workflow_call:
+    outputs:
+      ci:
+        value: ${{ jobs.paths.outputs.ci }}
+      swift:
+        value: ${{ jobs.paths.outputs.swift }}
+      actions:
+        value: ${{ jobs.paths.outputs.actions }}
+
+permissions:
+  contents: read
+
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ci: ${{ steps.classify.outputs.ci }}
+      swift: ${{ steps.classify.outputs.swift }}
+      actions: ${{ steps.classify.outputs.actions }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/classify.sh >> "$GITHUB_OUTPUT"
+      - name: Test routing rules when all checks are selected
+        if: steps.classify.outputs.ci == 'true' && steps.classify.outputs.actions == 'true' && steps.classify.outputs.swift == 'true'
+        run: bash .github/scripts/test-classify.sh

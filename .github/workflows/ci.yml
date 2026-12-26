@@ -4,13 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only supersede older runs of the same PR. Push, scheduled and manual runs are independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   test:
-    runs-on: macos-latest
+    needs: changes
+    if: needs.changes.outputs.ci == 'true'
+    runs-on: ${{ github.run_attempt > 1 && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
