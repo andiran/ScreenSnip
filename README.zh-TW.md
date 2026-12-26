@@ -6,18 +6,18 @@
 
 適用於 macOS 13 以上的 Apple Silicon 與 Intel Mac。從選單列或快捷鍵截圖，框選個資後複製或儲存成 PNG。介面支援繁體中文（台灣）與英文。首次啟動依系統語言決定：中文系統顯示繁體中文，其他語言顯示英文。
 
-<img src="docs/screenshot-zh-TW.png" width="720" alt="截圖遮蔽的編輯器，虛構資料中的電子郵件、電話和地址已用黑色遮蔽">
+<img src="docs/screenshot-zh-TW.png" width="720" alt="截圖遮蔽的編輯器，虛構資料中的電子郵件、電話和確認代碼已用黑色遮蔽">
 
 畫面中的資料皆為虛構。
 
+**[下載 v2.1.5 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip)** · [版本說明](docs/releases/v2.1.5.md) · [MIT 授權](LICENSE)
+
 > [!IMPORTANT]
-> 自行建置的 App 採用本機臨時簽章，未經 Developer ID 簽署或 Apple 公證。
+> 本版僅發布原始碼。請在自己的 Mac 上建置，不提供預先編譯的 App。建置腳本產生的 ZIP 包含本機臨時簽章的 App，未經 Developer ID 簽署或 Apple 公證。
 
 ## 安裝
 
-**GitHub 不提供建置好的 App 或 App ZIP 下載。請在自己的 Mac 上，從原始碼自行建置 ScreenSnip。** 下方指令中的 ZIP 會在本機建置時產生，再解壓縮安裝 App。GitHub 的「Download ZIP」提供的是原始碼，也需要自行建置。
-
-**不需要安裝完整的 Xcode，只需安裝含 macOS 14 以上 SDK 的 Xcode Command Line Tools（命令列工具），即可在自己的 Mac 上建置 ScreenSnip。** 建置完成後，直接開啟 App 即可使用，不需要啟動任何開發工具。請先開啟「應用程式 → 工具程式 → 終端機」，輸入下列指令並按 Return。若出現安裝視窗，請等工具安裝完成後再繼續。已安裝工具時可略過這一步。
+執行環境為 macOS 13 以上，支援 Apple Silicon 和 Intel。建置請使用含 macOS 14 以上 SDK 的 Xcode Command Line Tools，無須完整 Xcode。本次驗證使用 Swift 6.2.1 和 macOS 26.1 SDK。若尚未安裝，請在終端機執行下列指令並等候安裝完成。
 
 ```sh
 xcode-select --install
@@ -29,12 +29,12 @@ xcode-select --install
 
 **從 GitHub 下載原始碼 ZIP**
 
-1. 在本專案頁面按「Code → Download ZIP」。
+1. 下載 [v2.1.5 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip)。
 2. 到 Finder 的「下載項目」，雙擊下載的 ZIP 解壓縮。
-3. 預設會產生「ScreenSnip-main」資料夾。回到「終端機」，執行下列指令，切換到這個資料夾。
+3. 預設會產生「ScreenSnip-2.1.5」資料夾。回到「終端機」，執行下列指令，切換到這個資料夾。
 
 ```sh
-cd ~/Downloads/ScreenSnip-main
+cd ~/Downloads/ScreenSnip-2.1.5
 ```
 
 若存放位置或資料夾名稱不同，可以先輸入 `cd `（最後留一個空白），將解壓縮後的資料夾拖進終端機，再按 Return。請進入包含 `Mac`、`Shared` 和 README 的專案資料夾。
@@ -44,7 +44,7 @@ cd ~/Downloads/ScreenSnip-main
 在終端機執行
 
 ```sh
-git clone https://github.com/andiran/ScreenSnip.git
+git clone --branch v2.1.5 https://github.com/andiran/ScreenSnip.git
 cd ScreenSnip
 ```
 
@@ -55,12 +55,12 @@ cd ScreenSnip
 ```sh
 mkdir -p .build
 zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.1.5.zip"
-ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip /Applications
+ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip .build/
 ```
 
-從「應用程式」開啟「截圖遮蔽」。啟動後不會自動開啟編輯器。點一下 Dock 的「截圖遮蔽」圖示即可開啟編輯器，也可以從選單列的取景框圖示截圖。關閉視窗後，兩個圖示都會保留。首次截圖時依系統提示允許螢幕錄製，必要時重新啟動 App。
+執行 `open .build`，將「截圖遮蔽.app」拖入「應用程式」。更新前先結束舊版。從「應用程式」啟動後，按 Dock 圖示開啟編輯器，或在選單列按取景框圖示截圖。首次截圖時依提示允許螢幕錄製，必要時重新啟動。重新建置後可能需要再次授權。
 
-更新時請先結束 App。使用 Git 取得原始碼的人，在專案資料夾執行 `git pull`，再重複建置指令。使用「Download ZIP」的人，請重新下載最新版原始碼、解壓縮並進入新的資料夾，再重複建置指令，這種方式不適用 `git pull`。建置採用本機臨時簽章，macOS 可能再次要求螢幕錄製權限。若更新後無法截圖，請在「系統設定」的螢幕錄製清單移除「截圖遮蔽」後重新允許。
+**更新版本**　下載新標籤的原始碼並依新版說明重新建置。Git 範例會切到指定標籤（detached HEAD），請在工作目錄乾淨時執行 `git fetch --tags`，再用 `git switch --detach <新版標籤>` 切換版本。
 
 ## 切換語言
 
@@ -99,11 +99,9 @@ ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip /Applications
 - 框選後開始錄製。可拖動浮動控制面板，按「完成」或選單列「結束錄製」，再選擇儲存位置。取消會放棄錄製。GIF 最長 15 秒、長邊最多 800 px、最高 8 fps。H.264 MP4 最長 10 分鐘、長邊最多 1920 px、最高 24 fps。均不錄音，亦不會自動遮蔽。錄製期間可能在暫存目錄產生影片，正常完成或取消會刪除暫存檔。
 - 可用 `zsh Tests/run.sh --appkit --vision --window-check --recording` 測試合成影格及測試程式自己的視窗。
 
-### 正式發佈與更新
+### 原始碼更新
 
-維護者須有 Developer ID Application 憑證及公證設定。執行 `zsh Mac/release.sh KEYCHAIN_PROFILE` 會進行測試、建置、簽署、送 Apple 公證及驗證。確認後自行將 .build/releases 下的 ScreenSnip-Mac.zip 和校驗檔附加至 GitHub 正式版本。每次發佈須增加 CFBundleVersion。
-
-「查看更新」會開啟 GitHub Releases。自動更新預設關閉，只適用於安裝在 /Applications 的正式簽署版。執行 `zsh Mac/automatic-updates.sh enable` 安裝每日檢查的使用者 LaunchAgent，改用 `disable` 可停用。外部更新腳本僅在程式未執行時向 GitHub 下載正式版，驗證簽署團隊、識別碼、系統評估及版本，再替換程式。本機臨時簽署版請繼續從原始碼更新。
+「查看更新」會開啟 [GitHub Releases](https://github.com/andiran/ScreenSnip/releases)。本版不支援自動更新。簽章、公證與自動更新腳本保留給未來的 App 發布流程，從原始碼建置時不需執行。
 
 ## 美化與分享
 
@@ -168,7 +166,7 @@ ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip /Applications
 
 選單列的「關閉視窗時清除圖片」預設勾選。關閉時會釋放圖片和復原紀錄。取消勾選後可用「顯示編輯器」接續編輯。在編輯器按「儲存 PNG」並成功存檔後，會關閉目前文件，最後一份文件關閉時才會關閉編輯器。縮小視窗仍會保留圖片。
 
-尚未匯出的圖片要清除、取代或結束程式前，可選擇儲存 PNG、取消或捨棄。成功複製也算已匯出，若要長期保留請另存檔案。再次編輯、復原或重做後會重新提示。復原後若進行新編輯，會清除重做紀錄。重做僅記錄操作和範圍，不另存圖片。
+尚未匯出的圖片要清除、取代或結束程式前，可選擇儲存 PNG、取消或捨棄。「只複製」保留原本的未儲存狀態，若要長期保留請另存檔案。再次編輯、復原或重做後會重新提示。復原後若進行新編輯，會清除重做紀錄。重做僅記錄操作和範圍，不另存圖片。
 
 復原紀錄最多 30 步，像素資料估算上限為 128 MiB，達到限制會先移除最舊的步驟。單次操作超過容量時會清空舊紀錄，該步無法復原，完成後會顯示提示。目前顯示的圖片及運算暫存空間另計。
 
@@ -186,7 +184,9 @@ zsh Tests/run.sh
 
 ## 隱私權
 
-- 截圖時才要求螢幕錄製權限，關閉音訊擷取。macOS 13 會短暫啟動串流取得單張畫面。圖片在記憶體中處理。
+文字辨識與敏感資訊偵測在本機進行，仍可能漏掉個資。分享前請檢查匯出結果。選用的截圖歷史會保留未遮蔽的原圖。錄影、另存及分享產生的檔案或副本不會隨編輯器清除。
+
+- 截圖與錄影需要螢幕錄製權限，關閉音訊擷取。macOS 13 會短暫啟動串流取得單張畫面。圖片在記憶體中處理。
 - 本機偏好設定會記住介面語言、關閉清除選項、快捷鍵、倒數秒數和截圖後的動作。復原紀錄可能含有未遮蔽像素。預設關閉編輯器會釋放圖片和復原紀錄。關閉此選項、縮小視窗或隱藏時會保留，直到替換圖片或結束程式。釋放記憶體不保證安全抹除系統快照或記憶體內容。
 - 複製會指定本機剪貼簿，其他本機軟體仍可能讀取或保留。儲存會將合併後的 PNG 寫入指定位置，雲端資料夾可能自動同步。關閉不會清除剪貼簿或已存檔案。
 - App 沒有分析追蹤、帳號、上傳功能或網路權限。維護者另行執行公證腳本時，才會將 App 套件傳送給 Apple。
@@ -203,7 +203,7 @@ Mac/ 存放介面與截圖程式，Shared/ 存放圖片處理與復原邏輯。�
 2. 編輯後重新開啟 PNG，檢查實色邊緣、裁切、復原、縮放與符合視窗。
 3. 開啟關閉清除選項，用未匯出的圖片測試取消關閉、取消儲存及無法寫入的位置。圖片應保留，捨棄後重開編輯器應為空白。
 4. 關閉清除選項，關閉後重開並復原。測試結束前取消、成功儲存後結束及重啟後的偏好設定。
-5. 複製後關閉並清除圖片，重開應為空白。另行確認剪貼簿行為。
+5. 用測試圖片確認「不要」不改動剪貼簿，Enter 只複製並保留編輯，選「複製並刪除」後重新開啟編輯器，確認僅移除目前圖片。
 
 ## 授權
 
