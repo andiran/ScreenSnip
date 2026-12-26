@@ -1,0 +1,1189 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let window = EditorWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        backing: .buffered, defer: false
+    )
+    private let canvas = ImageCanvas()
+    private let annotationBar = AnnotationBar()
+    private var mask = MaskColor.load()
+    private var penInk = Ink.standard
+    private var highlightInk = Ink(red: 1, green: 0.85, blue: 0, width: 6)
+    private let viewport = NSScrollView()
+    private lazy var fullButton = button(L.screen, symbol: "display", action: #selector(captureFullScreen))
+    private lazy var smaller = NSButton(title: "−", target: self, action: #selector(zoomOut))
+    private lazy var larger = NSButton(title: "＋", target: self, action: #selector(zoomIn))
+    private lazy var fit = NSButton(title: L.fit, target: self, action: #selector(fitWindow))
+    private lazy var fitWidth = NSButton(title: L.width, target: self, action: #selector(fillWidth))
+    private let languagePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let zoomLabel = NSTextField(labelWithString: "100%")
+    private let status = NSTextField(labelWithString: L.shortcut)
+    private let effectPicker = NSSegmentedControl(labels: EditorTool.effects.map { $0.label }, trackingMode: .selectOne,
+                                                  target: nil, action: nil)
+    private var documents: [RedactionImage] = []
+    private var active = 0
+    private var recording: Recording?
+    private var screenshot: RedactionImage? {
+        get { documents.indices.contains(active) ? documents[active] : nil }
+        set {
+            if let newValue {
+                documents.append(newValue)
+                active = documents.count - 1
+            } else {
+                documents.removeAll()
+                active = 0
+            }
+        }
+    }
+    private var regionCapture: RegionCapture?
+    private var importing = false
+    private var scanning = false
+    private var busy: Bool { regionCapture != nil || recording != nil || importing || scanning }
+    private lazy var privacyButton = button(L.privacy, symbol: "shield.lefthalf.filled", action: #selector(scanPrivacy))
+    private lazy var textButton = button(L.ocr, symbol: "text.viewfinder", action: #selector(scanText))
+    private let emptyState = EmptyState()
+    private lazy var openButton = button(L.openImage, symbol: "folder", action: #selector(openImage))
+    private lazy var redoButton = button(L.redo, symbol: "arrow.uturn.forward", action: #selector(redo))
+    private var prompting = false
+    private var panelOpen: Bool { prompting || window.attachedSheet != nil }
+    private let clearKey = "clearWhenClosing"
+    private var clearOnClose: Bool { UserDefaults.standard.bool(forKey: clearKey) }
+    private var statusItem: NSStatusItem?
+    private let hotKeys = CaptureHotKeys()
+    private var settings = CaptureSettings.load()
+    private var lastArea: CaptureArea?
+    private let pins = PinnedImages()
+    private let history = CaptureHistory()
+    private lazy var exportButton = button(L.decorate, symbol: "square.and.arrow.up", action: #selector(decorate))
+    private let advanced = NSPopUpButton(frame: .zero, pullsDown: true)
+    private lazy var pinButton = button(L.pin, symbol: "pin", action: #selector(pinImage))
+    private lazy var captureButton = button(L.area, symbol: "viewfinder", action: #selector(capture))
+    private lazy var undoButton = button(L.undo, symbol: "arrow.uturn.backward", action: #selector(undo))
+    private lazy var copyButton = button(L.copy, symbol: "doc.on.doc", action: #selector(copyImage))
+    private lazy var saveButton = button(L.save, symbol: "square.and.arrow.down", action: #selector(save))
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [clearKey: true])
+        hotKeys.register(settings) { [weak self] mode in self?.requestCapture(mode) }
+        configureMenus()
+        configureWindow()
+        status.stringValue = L.hint
+        updateControls()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @objc private func toggleClear(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(!clearOnClose, forKey: clearKey)
+        sender.state = clearOnClose ? .on : .off
+        if clearOnClose && !window.isVisible && screenshot != nil { showEditor() }
+    }
+
+    private func confirmDiscard(_ action: String, clearing: Bool = true) -> Bool {
+        guard !prompting, !busy, window.attachedSheet == nil else { return false }
+        guard let screenshot, screenshot.needsConfirmation(clearing: clearing) else { return true }
+        prompting = true
+        defer { prompting = false }
+        showEditor()
+        let alert = NSAlert()
+        alert.messageText = L.saveQuestion
+        alert.informativeText = L.discardWarning
+        alert.addButton(withTitle: L.saveAs)
+        alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L.discard + action).hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            let panel = savePanel()
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            return writePNG(screenshot, to: url)
+        case .alertThirdButtonReturn: return true
+        default: return false
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        confirmAll(L.quit) ? .terminateNow : .terminateCancel
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !prompting, !busy, window.attachedSheet == nil else { return false }
+        return !clearOnClose || confirmAll(L.close)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if clearOnClose { clearDocument() }
+    }
+
+    private func clearDocument() {
+        screenshot = nil
+        tool = .solid
+        scaleMode = .width
+        updateControls()
+        status.stringValue = L.hint
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pins.closeAll()
+        hotKeys.unregister()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !prompting && !busy { showEditor() }
+        return true
+    }
+
+    private func configureWindow() {
+        window.delegate = self
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.title = L.title
+        window.minSize = CGSize(width: 780, height: 460)
+        window.isReleasedWhenClosed = false
+        window.center()
+
+        tool = .solid
+        effectPicker.target = self
+        effectPicker.action = #selector(effectChanged)
+        for (index, effect) in EditorTool.effects.enumerated() {
+            effectPicker.setToolTip(effect.key.uppercased(), forSegment: index)
+        }
+        configureAnnotations()
+        effectPicker.setAccessibilityLabel(L.tools)
+        saveButton.bezelColor = .controlAccentColor
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for language in InterfaceLanguage.allCases {
+            languagePicker.addItem(withTitle: language.name)
+            languagePicker.lastItem?.representedObject = language.rawValue
+        }
+        languagePicker.selectItem(withTitle: InterfaceLanguage.current().name)
+        languagePicker.target = self
+        languagePicker.action = #selector(changeEditorLanguage(_:))
+        languagePicker.toolTip = "語言 / Language"
+        languagePicker.setAccessibilityLabel("語言 / Language")
+        refreshToolbarLabels()
+        advanced.bezelStyle = .rounded
+        let toolbar = NSStackView(views: [captureButton, fullButton, advanced, openButton, spacer,
+                                          languagePicker, pinButton, exportButton, copyButton, saveButton])
+        fitWidth.toolTip = L.widthHint
+        smaller.toolTip = L.smaller
+        larger.toolTip = L.larger
+        zoomLabel.alignment = .center
+        zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        zoomLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        let editBar = NSStackView(views: [effectPicker, undoButton, redoButton, NSView(), smaller, zoomLabel, larger, fitWidth, fit])
+        editBar.spacing = 6
+        viewport.hasVerticalScroller = true
+        viewport.hasHorizontalScroller = true
+        viewport.scrollerStyle = .overlay
+        viewport.autohidesScrollers = true
+        viewport.borderType = .noBorder
+        viewport.backgroundColor = ImageCanvas.backdrop
+        viewport.documentView = canvas
+        viewport.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(viewportResized),
+                                               name: NSView.frameDidChangeNotification, object: viewport.contentView)
+        toolbar.orientation = .horizontal
+        toolbar.spacing = 6
+
+        canvas.setAccessibilityLabel(L.editor)
+        emptyState.install(on: canvas, target: self, openAction: #selector(openImage), pasteAction: #selector(pasteImage))
+        canvas.registerForDraggedTypes(ImageInput.pasteboardTypes)
+        canvas.onDrop = { [weak self] board in self?.receive(board) ?? false }
+        canvas.onSelection = { [weak self] area in self?.applyEffect(area) }
+        status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        status.textColor = .secondaryLabelColor
+
+        let content = NSView()
+        window.contentView = content
+        let drawing = annotationBar.view
+        drawing.insertArrangedSubview(privacyButton, at: 1)
+        drawing.insertArrangedSubview(textButton, at: 2)
+        for view in [toolbar, editBar, drawing, viewport, status] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
+            toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
+            editBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
+            editBar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            editBar.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
+            drawing.topAnchor.constraint(equalTo: editBar.bottomAnchor, constant: 9),
+            drawing.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            drawing.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
+            viewport.topAnchor.constraint(equalTo: drawing.bottomAnchor, constant: 12),
+            viewport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            status.topAnchor.constraint(equalTo: viewport.bottomAnchor, constant: 11),
+            status.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: toolbar.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
+        ])
+    }
+
+    private func languageMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "語言 / Language", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for language in InterfaceLanguage.allCases {
+            let option = menuItem(language.name, action: #selector(selectLanguage(_:)))
+            option.representedObject = language.rawValue
+            option.state = language == InterfaceLanguage.current() ? .on : .off
+            menu.addItem(option)
+        }
+        parent.submenu = menu
+        return parent
+    }
+
+    @objc private func changeEditorLanguage(_ sender: NSPopUpButton) {
+        if let item = sender.selectedItem { selectLanguage(item) }
+        sender.selectItem(withTitle: InterfaceLanguage.current().name)
+    }
+
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard !prompting, !busy, window.attachedSheet == nil,
+              let value = sender.representedObject as? String,
+              let language = InterfaceLanguage(rawValue: value),
+              language != InterfaceLanguage.current() else { return }
+        language.save()
+        languagePicker.selectItem(withTitle: language.name)
+        configureMenus()
+        window.title = L.title + (documents.isEmpty ? "" : "   ·   " + String(active + 1) + " / " + String(documents.count))
+        refreshToolbarLabels()
+        emptyState.refresh()
+        fit.title = L.fit
+        fitWidth.title = L.width
+        fitWidth.toolTip = L.widthHint
+        smaller.toolTip = L.smaller
+        larger.toolTip = L.larger
+        effectPicker.setAccessibilityLabel(L.tools)
+        canvas.setAccessibilityLabel(L.editor)
+        for (index, tool) in EditorTool.effects.enumerated() {
+            effectPicker.setLabel(tool.label, forSegment: index)
+        }
+        annotationBar.refreshLanguage()
+        status.stringValue = screenshot == nil ? L.hint : tool.hint
+        canvas.needsDisplay = true
+    }
+
+    private func refreshToolbarLabels() {
+        for (control, label) in [(openButton, L.openImage), (undoButton, L.undo), (redoButton, L.redo),
+                                 (pinButton, L.pin), (fullButton, L.screen), (textButton, L.ocr),
+                                 (privacyButton, L.privacy), (exportButton, L.decorate)] {
+            control.title = ""
+            control.imagePosition = .imageOnly
+            control.toolTip = label
+            control.setAccessibilityLabel(label)
+        }
+        for (control, label) in [(captureButton, L.area), (copyButton, L.copy), (saveButton, L.save)] {
+            // Keep a gap even when the localized title starts with a wide glyph.
+            control.title = "\u{2002}" + label
+            control.imagePosition = .imageLeading
+            control.imageHugsTitle = true
+            control.setAccessibilityLabel(label)
+            control.setContentCompressionResistancePriority(.required, for: .horizontal)
+            control.invalidateIntrinsicContentSize()
+        }
+    }
+
+    private func configureMenus() {
+        let main = NSMenu()
+        let appMenu = NSMenu()
+        appMenu.addItem(menuItem(L.settings + "…", action: #selector(showSettings), key: ","))
+        appMenu.addItem(languageMenu())
+        appMenu.addItem(menuItem(L.text("查看更新…", "View Updates…"), action: #selector(viewUpdates)))
+        appMenu.addItem(withTitle: L.quitApp, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appItem = NSMenuItem()
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let file = NSMenu(title: L.file)
+        file.addItem(menuItem(L.area, action: #selector(capture), key: "n"))
+        file.addItem(menuItem(L.screen, action: #selector(captureFullScreen)))
+        file.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
+        file.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
+        file.addItem(delayMenu())
+        file.addItem(menuItem(L.pin, action: #selector(pinImage), key: "p"))
+        file.addItem(.separator())
+        file.addItem(menuItem(L.openImage, action: #selector(openImage), key: "o"))
+        file.addItem(historyMenu())
+        file.addItem(workspaceMenu())
+        file.addItem(menuItem(L.decorate, action: #selector(decorate), key: "e"))
+        file.addItem(menuItem(L.save, action: #selector(save), key: "s"))
+        file.addItem(withTitle: L.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let fileItem = NSMenuItem()
+        fileItem.submenu = file
+        main.addItem(fileItem)
+
+        let edit = NSMenu(title: L.edit)
+        edit.addItem(menuItem(L.undo, action: #selector(undo), key: "z"))
+        let redoItem = menuItem(L.redo, action: #selector(redo), key: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(redoItem)
+        edit.addItem(menuItem(L.privacy, action: #selector(scanPrivacy), key: "r"))
+        edit.addItem(menuItem(L.ocr, action: #selector(scanText), key: "t"))
+        edit.addItem(menuItem(L.copyImage, action: #selector(copyImage), key: "c"))
+        edit.addItem(.separator())
+        // Cut and Select All are handled directly by the focused text field.
+        edit.addItem(withTitle: L.cut, action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(menuItem(L.paste, action: #selector(pasteImage), key: "v"))
+        edit.addItem(withTitle: L.selectAll, action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem()
+        editItem.submenu = edit
+        main.addItem(editItem)
+        let view = NSMenu(title: L.view)
+        view.addItem(menuItem(L.larger, action: #selector(zoomIn), key: "="))
+        view.addItem(menuItem(L.smaller, action: #selector(zoomOut), key: "-"))
+        view.addItem(menuItem(L.fit, action: #selector(fitWindow), key: "0"))
+        let viewItem = NSMenuItem()
+        viewItem.submenu = view
+        main.addItem(viewItem)
+        NSApp.mainMenu = main
+
+        let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: L.appName)
+        let menu = NSMenu()
+        item.button?.toolTip = L.appName
+        for (mode, action) in [(CaptureMode.area, #selector(capture)), (.screen, #selector(captureFullScreen)),
+                               (.window, #selector(captureWindow)), (.lastArea, #selector(repeatArea))] {
+            let shortcut = settings[mode]
+            let suffix = shortcut.enabled ? "    " + shortcut.title + (hotKeys.available(mode) ? "" : " · " + L.unavailable) : ""
+            menu.addItem(menuItem(mode.title + suffix, action: action))
+        }
+        menu.addItem(delayMenu())
+        menu.addItem(menuItem(L.text("結束錄製", "Finish Recording"), action: #selector(stopRecording)))
+        menu.addItem(menuItem(L.settings + "…", action: #selector(showSettings)))
+        menu.addItem(.separator())
+        menu.addItem(menuItem(L.pin, action: #selector(pinImage)))
+        menu.addItem(menuItem(L.unlockPins, action: #selector(unlockPins)))
+        menu.addItem(menuItem(L.closePins, action: #selector(closePins)))
+        menu.addItem(historyMenu())
+        menu.addItem(workspaceMenu())
+        menu.addItem(.separator())
+        menu.addItem(menuItem(L.openImage, action: #selector(openImage)))
+        menu.addItem(menuItem(L.openEditor, action: #selector(openEditor)))
+        let privacy = menuItem(L.clear, action: #selector(toggleClear(_:)))
+        privacy.state = clearOnClose ? .on : .off
+        menu.addItem(languageMenu())
+        menu.addItem(privacy)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L.quitApp, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        statusItem = item
+
+        let more = NSMenu()
+        let caption = settings.delay == 0 ? L.text("更多", "More") : "\(settings.delay)s"
+        more.addItem(withTitle: caption, action: nil, keyEquivalent: "")
+        more.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
+        more.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
+        more.addItem(delayMenu())
+        more.addItem(historyMenu())
+        more.addItem(workspaceMenu())
+        more.addItem(menuItem(L.settings + "…", action: #selector(showSettings)))
+        advanced.menu = more
+        advanced.toolTip = L.afterCapture + " · " + settings.action.title
+        advanced.setAccessibilityLabel(L.settings)
+    }
+
+    private func delayMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: L.delay + " · " + L.delayTitle(settings.delay), action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for delay in CaptureSettings.delays {
+            let entry = menuItem(L.delayTitle(delay), action: #selector(changeDelay(_:)))
+            entry.tag = delay
+            entry.state = settings.delay == delay ? .on : .off
+            menu.addItem(entry)
+        }
+        parent.submenu = menu
+        return parent
+    }
+
+    @objc private func changeDelay(_ sender: NSMenuItem) {
+        guard !busy, !panelOpen, CaptureSettings.delays.contains(sender.tag) else { return }
+        settings.delay = sender.tag
+        settings.save()
+        configureMenus()
+    }
+
+    @objc private func showSettings() {
+        guard !busy, !panelOpen else { return }
+        prompting = true
+        NSApp.activate(ignoringOtherApps: true)
+        CaptureSettingsDialog().run(settings) { next in
+            if let failed = self.hotKeys.replace(self.settings, with: next) {
+                return next[failed].title + " " + L.text("無法註冊，請更換快捷鍵。", "is unavailable. Choose another shortcut.")
+            }
+            self.settings = next
+            self.settings.save()
+            return nil
+        }
+        prompting = false
+        configureMenus()
+    }
+
+    @objc private func scanPrivacy() { analyze(detect: true) }
+    @objc private func scanText() { analyze(detect: false) }
+
+    private func analyze(detect: Bool) {
+        guard !busy, !panelOpen, let document = screenshot else { return }
+        scanning = true
+        updateControls()
+        status.stringValue = L.scanning
+        Task {
+            defer {
+                scanning = false
+                prompting = false
+                updateControls()
+            }
+            do {
+                let image = try document.flattened()
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try PrivacyScan.read(image, detect: detect)
+                }.value
+                prompting = true
+                status.stringValue = tool.hint
+                if !detect {
+                    if result.text.isEmpty {
+                        status.stringValue = L.text("未辨識到文字。", "No text recognized.")
+                    } else if PrivacyReview.copyText(result.text) { status.stringValue = L.copied }
+                    return
+                }
+                guard !result.findings.isEmpty else {
+                    status.stringValue = L.text("未偵測到候選項目，請仍手動檢查。", "No matches found. Check manually before sharing.")
+                    return
+                }
+                let areas = PrivacyReview.show(result, image: image, color: mask)
+                guard !areas.isEmpty else { return }
+                try document.redact(areas, color: mask)
+                tool = .solid
+                status.stringValue = L.text("已遮蔽", "Redacted") + " × " + String(areas.count) + (document.canUndo ? "" : L.tooLarge)
+            } catch {
+                status.stringValue = L.text("本機辨識或遮蔽失敗，請手動檢查。", "Local analysis or redaction failed. Review manually.")
+            }
+        }
+    }
+
+    @objc private func pinImage() {
+        guard !busy, !panelOpen, let screenshot else { return }
+        do {
+            pins.pin(try screenshot.flattened())
+            status.stringValue = L.text("已釘選，按右鍵可調整或關閉。", "Pinned. Right-click the image for options or to close.")
+        } catch { status.stringValue = L.editError }
+    }
+
+    @objc private func unlockPins() { pins.enableInteraction() }
+    @objc private func closePins() { pins.closeAll() }
+
+
+    private func button(_ title: String, symbol: String, action: Selector) -> NSButton {
+        let control = NSButton(title: title,
+                               image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(),
+                               target: self, action: action)
+        control.bezelStyle = .rounded
+        control.imagePosition = .imageLeading
+        return control
+    }
+
+    private func menuItem(_ title: String, action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    private func showEditor() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openEditor() {
+        if !prompting && !busy { showEditor() }
+    }
+
+    private var scaleMode: CanvasScale = .width
+
+    @objc private func zoomIn() { setScale(.manual(min(8, canvas.zoom * 1.25))) }
+    @objc private func zoomOut() { setScale(.manual(canvas.zoom / 1.25)) }
+    @objc private func fillWidth() { setScale(.width) }
+    @objc private func fitWindow() { setScale(.fit) }
+    @objc private func viewportResized() { setScale(scaleMode) }
+
+    private func showNewImage() {
+        window.makeFirstResponder(canvas)
+        setScale(.width)
+        canvas.scroll(.zero)
+    }
+
+    private func setScale(_ mode: CanvasScale) {
+        scaleMode = mode
+        canvas.resize(to: viewport.contentSize, mode: mode)
+        zoomLabel.stringValue = "\(Int((canvas.zoom * 100).rounded()))%"
+        smaller.isEnabled = screenshot != nil && canvas.zoom > 0.25
+        larger.isEnabled = screenshot != nil && canvas.zoom < 8
+        fit.isEnabled = screenshot != nil
+        fitWidth.isEnabled = screenshot != nil
+    }
+
+    private var tool: EditorTool = .solid {
+        didSet {
+            effectPicker.selectedSegment = EditorTool.effects.firstIndex(of: tool) ?? -1
+            canvas.sampling = false
+            canvas.tool = tool
+            syncStyle()
+            status.stringValue = tool.hint
+        }
+    }
+
+    @objc private func effectChanged() {
+        guard EditorTool.effects.indices.contains(effectPicker.selectedSegment) else { return }
+        tool = EditorTool.effects[effectPicker.selectedSegment]
+    }
+
+    private func configureAnnotations() {
+        annotationBar.onTool = { [weak self] value in self?.tool = value }
+        annotationBar.onDelete = { [weak self] in self?.deleteSelection() }
+        annotationBar.onSample = { [weak self] in
+            guard let self, !self.busy, !self.panelOpen else { return }
+            self.canvas.sampling.toggle()
+            self.status.stringValue = self.canvas.sampling ? L.text("點選圖片取色，按 Esc 取消。", "Click an image pixel. Esc cancels.") : self.tool.hint
+        }
+        canvas.onSample = { [weak self] point in
+            guard let self, !self.busy, let document = self.screenshot else { return }
+            do { self.setMask(try MaskColor.sample(document.flattened(), at: point)) }
+            catch { self.status.stringValue = L.text("無法取色，請選擇非透明像素。", "Choose a nontransparent pixel.") }
+        }
+        annotationBar.onStyle = { [weak self] ink in
+            guard let self, !self.busy, !self.panelOpen else { return }
+            if self.tool == .solid { self.setMask(MaskColor(ink: ink)); return }
+            if var selected = self.canvas.selected {
+                selected.ink = ink
+                self.commit(selected)
+            } else {
+                if self.tool == .mark(.highlighter) { self.highlightInk = ink } else { self.penInk = ink }
+                self.canvas.ink = ink
+            }
+        }
+        canvas.onSelect = { [weak self] _ in self?.syncStyle() }
+        canvas.onCommit = { [weak self] mark in self?.commit(mark) }
+        canvas.onText = { [weak self] mark in self?.editText(mark) }
+        window.onShortcut = { [weak self] key in
+            guard let self, !self.busy, !self.panelOpen, self.screenshot != nil else { return false }
+            switch key {
+            case "\u{7f}", "\u{f728}", "\u{8}": self.deleteSelection()
+            case "\u{1b}": self.canvas.sampling = false; self.canvas.cancelOperation(nil); self.status.stringValue = self.tool.hint
+            default:
+                guard let value = EditorTool.allCases.first(where: { $0.key == key }) else { return false }
+                self.tool = value
+            }
+            return true
+        }
+    }
+
+    private func setMask(_ value: MaskColor) {
+        canvas.sampling = false
+        mask = value
+        mask.save()
+        syncStyle()
+        status.stringValue = L.solid + "  " + mask.hex + "  ·  100%"
+    }
+
+    private func syncStyle() {
+        let current = canvas.selected
+        canvas.ink = current?.ink ?? (tool == .mark(.highlighter) ? highlightInk : penInk)
+        annotationBar.setInk(tool == .solid ? mask.ink : canvas.ink)
+        annotationBar.update(tool: tool, editable: screenshot != nil && !busy, selected: current != nil)
+    }
+
+    private func commit(_ mark: Annotation) {
+        guard !busy, !panelOpen, let screenshot else { return }
+        screenshot.put(mark)
+        updateControls()
+        status.stringValue = tool.hint
+    }
+
+    private func deleteSelection() {
+        guard !busy, !panelOpen, let id = canvas.selectedID, let screenshot else { return }
+        screenshot.remove(id)
+        updateControls()
+        status.stringValue = tool.hint
+    }
+
+    private func editText(_ mark: Annotation) {
+        guard !busy, !panelOpen else { return }
+        prompting = true
+        let alert = NSAlert()
+        alert.messageText = L.text("文字標註", "Text annotation")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+        input.stringValue = mark.text
+        input.placeholderString = L.text("輸入文字", "Enter text")
+        alert.accessoryView = input
+        alert.addButton(withTitle: L.text("確定", "OK"))
+        alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = input
+        let response = alert.runModal()
+        prompting = false
+        let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard response == .alertFirstButtonReturn, !value.isEmpty else { return }
+        var updated = mark
+        updated.text = value
+        commit(updated)
+    }
+
+    @objc private func openImage() {
+        guard !busy, !panelOpen else { return }
+        showEditor()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ImageInput.types
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            panel.orderOut(nil)
+            // Wait until AppKit has detached the sheet before checking panelOpen.
+            DispatchQueue.main.async { [weak self] in self?.load(.file(url)) }
+        }
+    }
+
+    @objc private func pasteImage() {
+        if panelOpen {
+            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+            return
+        }
+        _ = receive(.general)
+    }
+
+    private func receive(_ board: NSPasteboard) -> Bool {
+        guard !busy, !panelOpen else { return false }
+        guard let input = ImageInput(from: board) else {
+            showEditor()
+            status.stringValue = L.invalidImage
+            return false
+        }
+        load(input)
+        return true
+    }
+
+    private func load(_ input: ImageInput) {
+        guard !busy, !panelOpen else { return }
+        showEditor()
+        importing = true
+        updateControls()
+        status.stringValue = L.loading
+        // Decode first so an invalid file never discards the current session.
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { try input.decode() }.result
+            importing = false
+            updateControls()
+            switch result {
+            case .success(let image):
+                status.stringValue = screenshot == nil ? L.hint : tool.hint
+
+                screenshot = RedactionImage(image)
+                tool = .solid
+                updateControls()
+                showNewImage()
+                status.stringValue = tool.hint
+            case .failure(let error):
+                status.stringValue = (error as? ImageInput.Failure) == .tooLarge ? L.imageLimit : L.invalidImage
+            }
+        }
+    }
+
+    @objc private func capture() { requestCapture(.area) }
+    @objc private func captureFullScreen() { requestCapture(.screen) }
+    @objc private func captureWindow() { requestCapture(.window) }
+    @objc private func repeatArea() { requestCapture(.lastArea) }
+
+    private func requestCapture(_ mode: CaptureMode) {
+        guard !busy, !panelOpen else { return }
+        if mode == .lastArea && lastArea == nil {
+            showEditor()
+            status.stringValue = L.text("請先成功擷取一次區域。", "Capture an area first.")
+            return
+        }
+        let action = settings.action
+
+        let restoreEditor = window.isVisible && !window.isMiniaturized
+        let capture = RegionCapture(delay: settings.delay) { [weak self] image, message, area in
+            guard let self else { return }
+            self.regionCapture = nil
+            if let area { self.lastArea = area }
+            guard let image else {
+                self.status.stringValue = message ?? L.cancelled
+                if restoreEditor || message != nil { self.showEditor() }
+                return
+            }
+            self.finishCapture(image, action: action, restoreEditor: restoreEditor)
+        }
+        regionCapture = capture
+        window.orderOut(nil)
+        capture.begin(mode, lastArea: lastArea)
+    }
+
+    private func finishCapture(_ image: CGImage, action: CaptureAction, restoreEditor: Bool) {
+        history.record(image)
+        let document = RedactionImage(image, isCapture: true)
+        // Quick actions leave any existing document, annotations and undo stack intact.
+        switch action {
+        case .edit:
+            screenshot = document
+            tool = .solid
+            updateControls()
+            showEditor()
+            showNewImage()
+            return
+        case .copy:
+            do {
+                try PNGClipboard.write(document.pngData())
+                status.stringValue = L.copied
+            } catch {
+                status.stringValue = L.copyError
+                showEditor()
+                return
+            }
+        case .pin:
+            pins.pin(image)
+        case .save:
+            prompting = true
+            NSApp.activate(ignoringOtherApps: true)
+            let panel = savePanel()
+            let accepted = panel.runModal() == .OK
+            prompting = false
+            if accepted, let url = panel.url, !writePNG(document, to: url) {
+                showEditor()
+                return
+            }
+        }
+        if restoreEditor { showEditor() }
+    }
+
+    private func applyEffect(_ area: CGRect) {
+        guard !busy, !panelOpen, let screenshot else { return }
+        do {
+            try tool.apply(to: screenshot, inside: area, color: mask)
+            updateControls()
+            switch tool {
+            case .crop:
+                tool = .solid
+                showNewImage()
+                status.stringValue = String(format: L.cropped, screenshot.image.width, screenshot.image.height)
+            case .solid: status.stringValue = L.solidDone
+            case .mosaic: status.stringValue = L.mosaicDone
+            case .blur: status.stringValue = L.blurDone
+            case .select, .mark: return
+            }
+            if !screenshot.canUndo { status.stringValue += L.tooLarge }
+        } catch {
+            status.stringValue = tool == .crop ? L.cropError : L.editError
+        }
+    }
+
+    // While a panel is up, editing shortcuts belong to its text field.
+    @objc private func undo() { changeHistory(redoing: false) }
+    @objc private func redo() { changeHistory(redoing: true) }
+
+    private func changeHistory(redoing: Bool) {
+        if panelOpen {
+            NSApp.sendAction(Selector(redoing ? "redo:" : "undo:"), to: nil, from: self)
+            return
+        }
+        guard !busy, let screenshot, redoing ? screenshot.canRedo : screenshot.canUndo else { return }
+        do {
+            let oldSize = CGSize(width: screenshot.image.width, height: screenshot.image.height)
+            if redoing { try screenshot.redo() } else { try screenshot.undo() }
+            status.stringValue = redoing ? L.redone : L.undone
+            updateControls()
+            if oldSize != CGSize(width: screenshot.image.width, height: screenshot.image.height) { showNewImage() }
+        } catch {
+            status.stringValue = redoing ? L.redoError : L.undoError
+        }
+    }
+
+    @objc private func copyImage() {
+        if panelOpen {
+            NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+            return
+        }
+        guard !busy, let screenshot else { return }
+        do {
+            try confirmAndCopy(screenshot)
+        } catch {
+            status.stringValue = L.copyError
+        }
+    }
+
+    private func confirmAndCopy(_ document: RedactionImage, rendered: CGImage? = nil,
+                                to board: NSPasteboard = .general) throws {
+        let wasPrompting = prompting
+        prompting = true
+        defer { prompting = wasPrompting }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L.text("要如何複製目前圖片？", "How would you like to copy this image?")
+        alert.informativeText = L.text(
+            "「只複製」會保留圖片，讓你繼續編輯。\n「複製並刪除」會在複製成功後關閉編輯器，清除目前圖片、復原紀錄及對應的截圖歷史，且無法復原。其他文件和磁碟上的原始檔會保留。",
+            "Copy Only keeps the image open for editing.\nCopy and Delete closes the editor and permanently removes this image, its undo history and its capture history entry after copying. Other documents and files on disk are kept.")
+        alert.addButton(withTitle: L.text("只複製", "Copy Only")).keyEquivalent = "\r"
+        alert.addButton(withTitle: L.text("不要", "Cancel")).keyEquivalent = "\u{1b}"
+        let confirm = alert.addButton(withTitle: L.text("複製並刪除", "Copy and Delete"))
+        confirm.hasDestructiveAction = true
+        let panel = alert.window
+        let choice: NSApplication.ModalResponse = {
+            // Scope Return and keypad Enter to this alert, including when a button has focus.
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.window === panel, NSApp.modalWindow === panel,
+                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                      event.keyCode == 36 || event.keyCode == 76 else { return event }
+                if !event.isARepeat { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                return nil
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            return alert.runModal()
+        }()
+        guard choice == .alertFirstButtonReturn || choice == .alertThirdButtonReturn,
+              screenshot === document else { return }
+
+        let output = rendered.map { RedactionImage($0) } ?? document
+        try PNGClipboard.write(output.pngData(), to: board)
+        if choice == .alertFirstButtonReturn {
+            status.stringValue = L.copied
+            return
+        }
+        document.markExported()
+        history.forget(document)
+        // Closing the window can clear every document via windowWillClose.
+        window.orderOut(nil)
+        documents.remove(at: active)
+        if documents.isEmpty {
+            clearDocument()
+        } else {
+            selectDocument(min(active, documents.count - 1), reveal: false)
+        }
+    }
+
+    private func savePanel() -> NSSavePanel {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = L.filename
+        return panel
+    }
+
+    @discardableResult
+    private func writePNG(_ document: RedactionImage, to url: URL) -> Bool {
+        do {
+            try document.pngData().write(to: url, options: .atomic)
+            document.markExported()
+            status.stringValue = L.saved
+            return true
+        } catch {
+            status.stringValue = L.saveError
+            return false
+        }
+    }
+
+    @objc private func save() {
+        guard !prompting, !busy, let screenshot, window.attachedSheet == nil else { return }
+        let panel = savePanel()
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            panel.orderOut(nil)
+            self.finishSave(screenshot, to: url)
+        }
+    }
+
+    // A successful save closes just the current document.
+    // A failed save keeps the editor and image so the user can try again.
+    private func finishSave(_ document: RedactionImage, to url: URL) {
+        guard writePNG(document, to: url) else { return }
+        removeActive()
+    }
+
+    private func updateControls() {
+        window.title = L.title + (documents.isEmpty ? "" : "   ·   " + String(active + 1) + " / " + String(documents.count))
+        canvas.image = screenshot?.image
+        canvas.annotations = screenshot?.annotations ?? []
+        canvas.nextNumber = screenshot?.nextNumber ?? 1
+        syncStyle()
+        setScale(scaleMode)
+        emptyState.view.isHidden = screenshot != nil
+        emptyState.refresh(loading: importing)
+        for button in [openButton, captureButton, fullButton, advanced, languagePicker] { button.isEnabled = !busy }
+        let editable = !busy && screenshot != nil
+        effectPicker.isEnabled = editable
+        undoButton.isEnabled = !busy && screenshot?.canUndo == true
+        redoButton.isEnabled = !busy && screenshot?.canRedo == true
+        copyButton.toolTip = L.text("複製圖片並選擇是否保留", "Copy and choose whether to keep this image")
+        copyButton.isEnabled = editable
+        saveButton.isEnabled = editable
+        exportButton.isEnabled = editable
+        pinButton.isEnabled = editable
+        privacyButton.isEnabled = editable
+        textButton.isEnabled = editable
+    }
+}
+
+extension AppController: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(stopRecording) { return recording != nil }
+        guard !busy else { return false }
+        // Keep these enabled so their shortcuts still reach the panel's text field.
+        if panelOpen {
+            switch menuItem.action {
+            case #selector(undo), #selector(redo), #selector(copyImage), #selector(pasteImage): return true
+            default: return false
+            }
+        }
+        switch menuItem.action {
+        case #selector(joinDocuments(_:)): return documents.count > 1
+        case #selector(closeActive): return screenshot != nil
+        case #selector(zoomIn): return larger.isEnabled
+        case #selector(zoomOut): return smaller.isEnabled
+        case #selector(fitWindow): return fit.isEnabled
+        case #selector(redo): return screenshot?.canRedo ?? false
+        case #selector(undo): return screenshot?.canUndo ?? false
+        case #selector(decorate), #selector(scanPrivacy), #selector(scanText), #selector(save), #selector(copyImage), #selector(pinImage): return screenshot != nil
+        case #selector(repeatArea): return lastArea != nil
+        case #selector(unlockPins): return pins.panels.contains { $0.ignoresMouseEvents }
+        case #selector(closePins): return !pins.panels.isEmpty
+        default: return true
+        }
+    }
+}
+
+extension AppController: NSMenuDelegate {
+    private func historyMenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: L.history, action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.delegate = self
+        parent.submenu = submenu
+        return parent
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if menu.identifier?.rawValue == "workspace" {
+            populateWorkspace(menu)
+            return
+        }
+        let toggle = menuItem(L.text("本次執行保留原始截圖", "Keep originals this session"), action: #selector(toggleHistory))
+        toggle.state = history.enabled ? .on : .off
+        menu.addItem(toggle)
+        guard history.enabled else { return }
+        menu.addItem(.separator())
+        for (index, image) in history.images.enumerated() {
+            let title = "#\(index + 1)   \(image.width) × \(image.height) px"
+            let item = menuItem(title, action: #selector(restoreHistory(_:)))
+            item.tag = index
+            menu.addItem(item)
+        }
+        if history.images.isEmpty {
+            menu.addItem(withTitle: L.text("尚無截圖", "No captures yet"), action: nil, keyEquivalent: "")
+        } else {
+            menu.addItem(.separator())
+            menu.addItem(menuItem(L.text("清空歷史", "Clear History"), action: #selector(clearHistory)))
+        }
+    }
+
+    @objc private func toggleHistory() {
+        guard !panelOpen, !busy else { return }
+        if history.enabled { history.enable(false); return }
+        prompting = true
+        defer { prompting = false }
+        let alert = NSAlert()
+        alert.messageText = L.history
+        alert.informativeText = L.text("開啟後，即使關閉編輯器，也會在記憶體保留最多 10 張未遮蔽的原始截圖（上限 128 MiB）。關閉功能或結束程式會清空。",
+                                      "Keep up to 10 unredacted captures (128 MiB) in memory even after closing the editor. Disable or quit to clear them.")
+        alert.addButton(withTitle: L.text("開啟", "Enable"))
+        alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { history.enable(true) }
+    }
+
+    @objc private func clearHistory() { history.clear() }
+
+    @objc private func restoreHistory(_ sender: NSMenuItem) {
+        guard !busy, !panelOpen, history.images.indices.contains(sender.tag) else { return }
+        screenshot = RedactionImage(history.images[sender.tag], isCapture: true)
+        tool = .solid
+        updateControls()
+        showEditor()
+        showNewImage()
+        status.stringValue = L.text("已開啟未遮蔽的原始截圖。", "Opened an unredacted original.")
+    }
+
+    @objc private func decorate() {
+        guard !panelOpen, !busy, let screenshot else { return }
+        showEditor()
+        prompting = true
+        defer { prompting = false }
+        do {
+            let source = try screenshot.flattened()
+            let dialog = ExportDialog(source)
+            guard let output = dialog.run() else { return }
+            let style = dialog.style
+            let rendered = try style.render(source)
+            switch output {
+            case .save:
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [style.format.type]
+                panel.nameFieldStringValue = L.text("截圖", "Screenshot") + "." + (style.format.type.preferredFilenameExtension ?? "png")
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                try style.encode(rendered).write(to: url, options: .atomic)
+                screenshot.markExported()
+                status.stringValue = L.text("已另存圖片。", "Image exported.")
+            case .copy:
+                try confirmAndCopy(screenshot, rendered: rendered)
+            case .share:
+                let image = NSImage(cgImage: rendered, size: .zero)
+                NSSharingServicePicker(items: [image]).show(relativeTo: exportButton.bounds, of: exportButton, preferredEdge: .minY)
+            }
+        } catch { status.stringValue = L.text("無法匯出圖片，請檢查尺寸和儲存位置。", "Export failed. Check image size and destination.") }
+    }
+}
+
+extension AppController {
+    @objc private func viewUpdates() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/andiran/ScreenSnip/releases/latest")!)
+    }
+
+    private func workspaceMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: L.text("錄製與文件", "Recording & Documents"), action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        menu.identifier = .init("workspace")
+        menu.delegate = self
+        item.submenu = menu
+        return item
+    }
+
+    private func populateWorkspace(_ menu: NSMenu) {
+        for mode in RecordMode.allCases {
+            let item = menuItem(mode.label + "…", action: #selector(startRecording(_:)))
+            item.tag = mode.rawValue
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        for (i, title) in [L.text("垂直拼接全部", "Stack All Vertically"), L.text("水平拼接全部", "Join All Horizontally")].enumerated() {
+            let item = menuItem(title, action: #selector(joinDocuments(_:)))
+            item.tag = i
+            menu.addItem(item)
+        }
+        menu.addItem(menuItem(L.text("關閉目前文件", "Close Current Document"), action: #selector(closeActive)))
+        menu.addItem(.separator())
+        for (i, doc) in documents.enumerated() {
+            let item = menuItem("#\(i+1)   \(doc.image.width) × \(doc.image.height) px" + (doc.isExported ? "" : " •"),
+                                action: #selector(switchDocument(_:)))
+            item.state = active == i ? .on : .off
+            item.tag = i
+            menu.addItem(item)
+        }
+    }
+
+    private func selectDocument(_ index: Int, reveal: Bool = true) {
+        guard documents.indices.contains(index) else { return }
+        active = index
+        tool = .solid
+        updateControls()
+        if reveal { showEditor() }
+        showNewImage()
+    }
+
+    @objc private func switchDocument(_ item: NSMenuItem) { selectDocument(item.tag) }
+
+    private func confirmAll(_ action: String) -> Bool {
+        guard !busy, !panelOpen else { return false }
+        let original = active
+        for i in documents.indices where !documents[i].isExported {
+            if active != i { selectDocument(i) }
+            guard confirmDiscard(action) else { return false }
+        }
+        active = original
+        return true
+    }
+
+    @objc private func closeActive() {
+        if confirmDiscard(L.close) { removeActive() }
+    }
+
+    private func removeActive() {
+        guard documents.indices.contains(active) else { return }
+        documents.remove(at: active)
+        if documents.isEmpty {
+            clearDocument()
+            window.close()
+        } else { selectDocument(min(active, documents.count - 1)) }
+    }
+
+    @objc private func joinDocuments(_ sender: NSMenuItem) {
+        guard !busy, !panelOpen, documents.count >= 2 else { return }
+        do {
+            let total = documents.reduce(0) { $0 + $1.image.width * $1.image.height }
+            guard total <= 48_000_000 else { throw ImageError.rendering }
+            let image = try Stitch.combine(documents.map { try $0.flattened() }, horizontal: sender.tag == 1)
+            screenshot = RedactionImage(image)
+            selectDocument(active)
+        } catch { showEditor(); status.stringValue = L.imageLimit }
+    }
+
+    @objc private func stopRecording() { recording?.finish() }
+
+    @objc private func startRecording(_ sender: NSMenuItem) {
+        guard !busy, !panelOpen, let mode = RecordMode(rawValue: sender.tag) else { return }
+        prompting = true
+        let alert = NSAlert()
+        alert.messageText = mode.label
+        alert.informativeText = mode == .scroll
+            ? L.text("框選內容，避開固定標頭。慢慢往下捲動，每次保留至少一半重疊，完成後檢查接縫。", "Select content without fixed headers. Scroll down slowly with at least half overlap. Check seams when finished.")
+            : L.text("框選後立即錄製，不含音訊或自動遮蔽。GIF 最長 15 秒，MP4 最長 10 分鐘。", "Recording begins after selection, without audio or redaction. GIF: 15 seconds. MP4: 10 minutes.")
+        alert.addButton(withTitle: L.area)
+        alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        let accepted = alert.runModal() == .alertFirstButtonReturn
+        prompting = false
+        guard accepted else { return }
+        let picker = RegionCapture(delay: 0) { [weak self] _, message, _ in
+            self?.regionCapture = nil
+            self?.showEditor()
+            self?.status.stringValue = message ?? L.cancelled
+        }
+        picker.onArea = { [weak self] area in
+            guard let self else { return }
+            self.regionCapture = nil
+            let session = Recording(mode: mode) { [weak self] image, url, error in
+                guard let self else { return }
+                self.recording = nil
+                self.showEditor()
+                if let image {
+                    self.screenshot = RedactionImage(image, isCapture: true)
+                    self.selectDocument(self.active)
+                    self.status.stringValue = L.text("請檢查接縫和遺漏內容。", "Check seams and missing content.")
+                } else if let url {
+                    self.prompting = true
+                    defer { self.prompting = false }
+                    let panel = NSSavePanel()
+                    panel.allowedContentTypes = [mode == .gif ? .gif : .mpeg4Movie]
+                    panel.nameFieldStringValue = "ScreenSnip." + url.pathExtension
+                    while panel.runModal() == .OK, let destination = panel.url {
+                        do {
+                            try Data(contentsOf: url, options: .mappedIfSafe).write(to: destination, options: .atomic)
+                            self.status.stringValue = L.text("錄製已儲存。", "Recording saved.")
+                            break
+                        } catch { panel.message = L.saveError }
+                    }
+                } else { self.status.stringValue = error ?? L.cancelled }
+            }
+            self.recording = session
+            Task {
+                do { try await session.begin(area) }
+                catch { session.end(cancelled: true, message: L.captureError) }
+            }
+        }
+        regionCapture = picker
+        window.orderOut(nil)
+        picker.begin(.area, lastArea: nil)
+    }
+}

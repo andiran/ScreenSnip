@@ -59,29 +59,54 @@ private final class RegionView: NSView {
 final class RegionCapture {
     private var panels: [RegionPanel] = []
     private var legacyCapture: SingleFrameCapture?
-    private let completion: (CGImage?, String?) -> Void
+    private let completion: (CGImage?, String?, CaptureArea?) -> Void
+    private let delay: Int
+    private let countdown = CaptureCountdown()
+    private var selection: CaptureArea?
+    var onArea: ((CaptureArea) -> Void)?
 
-    init(completion: @escaping (CGImage?, String?) -> Void) {
+    private enum Target {
+        case display(CaptureArea)
+        case window(CGWindowID, pid_t)
+    }
+
+    init(delay: Int, completion: @escaping (CGImage?, String?, CaptureArea?) -> Void) {
+        self.delay = delay
         self.completion = completion
     }
 
-    func begin(fullScreen: Bool) {
+    func begin(_ mode: CaptureMode, lastArea: CaptureArea?) {
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            completion(nil, L.permission)
+            completion(nil, L.permission, nil)
             return
         }
-        if fullScreen {
+        switch mode {
+        case .screen:
             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main,
-                  let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                completion(nil, L.noDisplay)
+                  let id = screen.displayID else {
+                completion(nil, L.noDisplay, nil)
                 return
             }
-            capture(CGRect(origin: .zero, size: screen.frame.size),
-                    displayID: id.uint32Value, scale: screen.backingScaleFactor)
-            return
+            schedule(.display(CaptureArea(displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor,
+                                          rect: CGRect(origin: .zero, size: screen.frame.size))))
+        case .window: chooseWindow()
+        case .lastArea:
+            guard let lastArea, isCurrent(lastArea) else { completion(nil, L.lastAreaError, nil); return }
+            schedule(.display(lastArea))
+        case .area: selectRegion()
         }
+    }
+
+    private func isCurrent(_ area: CaptureArea) -> Bool {
+        NSScreen.screens.contains { screen in
+            guard let id = screen.displayID else { return false }
+            return area.matches(displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor)
+        }
+    }
+
+    private func selectRegion() {
         for screen in NSScreen.screens {
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            guard let id = screen.displayID else {
                 continue
             }
             let panel = RegionPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -95,7 +120,7 @@ final class RegionCapture {
             panel.setFrame(screen.frame, display: false)
             let view = RegionView(frame: CGRect(origin: .zero, size: screen.frame.size))
             view.onFinish = { [weak self] rect in
-                self?.finishSelection(rect, displayID: id.uint32Value, scale: screen.backingScaleFactor)
+                self?.finishSelection(rect, displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor)
             }
             panel.contentView = view
             panel.makeFirstResponder(view)
@@ -103,38 +128,102 @@ final class RegionCapture {
             panel.orderFrontRegardless()
         }
         guard let panel = panels.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? panels.first else {
-            completion(nil, L.noDisplay)
+            completion(nil, L.noDisplay, nil)
             return
         }
         panel.makeKey()
     }
 
-    private func finishSelection(_ rect: CGRect?, displayID: CGDirectDisplayID, scale: CGFloat) {
+    private func finishSelection(_ rect: CGRect?, displayID: CGDirectDisplayID, size: CGSize, scale: CGFloat) {
         guard !panels.isEmpty else { return }
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
-        guard let rect else {
-            completion(nil, nil)
-            return
-        }
-        capture(rect, displayID: displayID, scale: scale)
+        guard let rect else { completion(nil, nil, nil); return }
+        let area = CaptureArea(displayID: displayID, size: size, scale: scale, rect: rect)
+        if let onArea { onArea(area); return }
+        selection = area
+        schedule(.display(area))
     }
 
-    private func capture(_ rect: CGRect, displayID: CGDirectDisplayID, scale: CGFloat) {
+    private func chooseWindow() {
+        Task {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                let windows = content.windows.filter { window in
+                    guard let owner = window.owningApplication else { return false }
+                    return owner.processID != ProcessInfo.processInfo.processIdentifier && window.windowLayer == 0 &&
+                        window.frame.width >= 2 && window.frame.height >= 2
+                }.sorted { ($0.owningApplication?.applicationName ?? "") < ($1.owningApplication?.applicationName ?? "") }
+                guard !windows.isEmpty else {
+                    completion(nil, L.text("沒有可擷取的視窗。", "No available windows."), nil)
+                    return
+                }
+                let picker = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 390, height: 28))
+                for (i, window) in windows.enumerated() {
+                    let app = window.owningApplication?.applicationName ?? ""
+                    let title = window.title.flatMap { $0.isEmpty ? nil : $0 } ?? "\(Int(window.frame.width)) × \(Int(window.frame.height))"
+                    picker.addItem(withTitle: "\(i + 1). \(app) — \(title.prefix(75))")
+                }
+                let alert = NSAlert()
+                alert.messageText = CaptureMode.window.title
+                alert.informativeText = L.text("只擷取選定視窗，不包含上方遮擋的其他視窗。",
+                                                "Only the selected window will be captured, even if another window covers it.")
+                alert.accessoryView = picker
+                alert.addButton(withTitle: L.text("擷取", "Capture"))
+                alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
+                let previousApp = NSWorkspace.shared.frontmostApplication
+                NSApp.activate(ignoringOtherApps: true)
+                let response = alert.runModal()
+                if previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                    previousApp?.activate(options: [])
+                }
+                guard response == .alertFirstButtonReturn, windows.indices.contains(picker.indexOfSelectedItem) else {
+                    completion(nil, nil, nil)
+                    return
+                }
+                let window = windows[picker.indexOfSelectedItem]
+                guard let owner = window.owningApplication else { complete(nil); return }
+                schedule(.window(window.windowID, owner.processID))
+            } catch { complete(nil) }
+        }
+    }
+
+    private func schedule(_ target: Target) {
+        countdown.start(seconds: delay) { [weak self] proceed in
+            guard let self else { return }
+            if proceed { self.capture(target) } else { self.completion(nil, nil, nil) }
+        }
+    }
+
+    private func capture(_ target: Target) {
         Task {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-                    throw ImageError.rendering
-                }
-                let ownWindows = content.windows.filter {
-                    $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
-                }
-                let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                let filter: SCContentFilter
                 let configuration = SCStreamConfiguration()
-                configuration.sourceRect = rect
-                configuration.width = Int(rect.width * scale)
-                configuration.height = Int(rect.height * scale)
+                switch target {
+                case let .display(area):
+                    guard isCurrent(area),
+                          let display = content.displays.first(where: { $0.displayID == area.displayID }) else {
+                        completion(nil, L.lastAreaError, nil)
+                        return
+                    }
+                    let ownWindows = content.windows.filter {
+                        $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                    configuration.sourceRect = area.rect
+                    configuration.width = Int(area.rect.width * area.scale)
+                    configuration.height = Int(area.rect.height * area.scale)
+                case let .window(id, pid):
+                    guard let window = content.windows.first(where: {
+                        $0.windowID == id && $0.owningApplication?.processID == pid && $0.windowLayer == 0
+                    }) else {
+                        completion(nil, L.text("視窗已關閉或不在目前桌面。", "The window is no longer on this desktop."), nil)
+                        return
+                    }
+                    filter = Self.configureWindow(window, displays: content.displays, configuration: configuration)
+                }
                 configuration.showsCursor = false
                 configuration.capturesAudio = false
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA
@@ -153,9 +242,31 @@ final class RegionCapture {
         }
     }
 
+    static func configureWindow(_ window: SCWindow, displays: [SCDisplay],
+                                configuration: SCStreamConfiguration) -> SCContentFilter {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale: CGFloat
+        if #available(macOS 14, *) {
+            scale = CGFloat(filter.pointPixelScale)
+            configuration.ignoreShadowsSingleWindow = true
+        } else {
+            let display = displays.first { $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }
+            scale = NSScreen.screens.first { $0.displayID == display?.displayID }?.backingScaleFactor ?? 1
+        }
+        configuration.width = max(1, Int((window.frame.width * scale).rounded()))
+        configuration.height = max(1, Int((window.frame.height * scale).rounded()))
+        return filter
+    }
+
     private func complete(_ image: CGImage?) {
         legacyCapture = nil
-        completion(image, image == nil ? L.captureError : L.redactHint)
+        completion(image, image == nil ? L.captureError : L.redactHint, image == nil ? nil : selection)
+    }
+}
+
+private extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 }
 

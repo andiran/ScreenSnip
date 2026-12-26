@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -236,3 +237,204 @@ precondition(InterfaceLanguage.current(in: settings, preferred: ["en-US"]) == .t
 settings.set("unsupported", forKey: "interfaceLanguage")
 precondition(InterfaceLanguage.current(in: settings, preferred: ["en-US"]) == .english)
 print("PASS: default language, persisted choice, switch back and fallback")
+
+let projected = CanvasGeometry.pixels(for: CGRect(x: 10.5, y: 21, width: 2.1, height: 3),
+                                      frame: CGRect(x: 10, y: 20, width: 40, height: 20),
+                                      image: CGSize(width: 100, height: 50))
+precondition(projected == CGRect(x: 1, y: 2, width: 6, height: 8))
+let clipped = CanvasGeometry.pixels(for: CGRect(x: -5, y: 90, width: 160, height: 20),
+                                    frame: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                    image: CGSize(width: 200, height: 200))
+precondition(clipped == CGRect(x: 0, y: 180, width: 200, height: 20))
+print("PASS: selection rounding and clipping at non-integer zoom")
+
+let replay = RedactionImage(source)
+let sequence: [(EditorTool, CGRect)] = [(.solid, area), (.blur, overlap), (.crop, overlap),
+                                        (.mosaic, CGRect(x: 0, y: 0, width: 50, height: 50))]
+var snapshots: [Data] = []
+for (tool, rect) in sequence {
+    try tool.apply(to: replay, inside: rect)
+    snapshots.append(try replay.pngData())
+}
+for _ in sequence { try replay.undo() }
+precondition(!replay.canUndo && replay.canRedo && pixels(replay.image) == pattern)
+for expected in snapshots {
+    replay.markExported()
+    try replay.redo()
+    let actual = try replay.pngData()
+    precondition(actual == expected && replay.needsConfirmation(clearing: true))
+}
+precondition(!replay.canRedo)
+try replay.undo()
+try replay.apply(.solid, inside: CGRect(x: 2, y: 3, width: 6, height: 7))
+precondition(!replay.canRedo)
+for _ in 0..<30 { try limited.redo() }
+precondition(limited.canUndo && !limited.canRedo)
+try bounded.redo()
+precondition(bounded.canUndo && bounded.historyBytes <= 4096 && !bounded.canRedo)
+print("PASS: all tools, crop and redo, edit branching, export flag and history limits")
+
+let originalPNG = try RedactionImage(source).pngData()
+let decodedPNG = try ImageInput.data(originalPNG).decode()
+precondition(pixels(decodedPNG) == pattern)
+let temporaryURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+try originalPNG.write(to: temporaryURL)
+defer { try? FileManager.default.removeItem(at: temporaryURL) }
+let decodedFile = try ImageInput.file(temporaryURL).decode()
+precondition(pixels(decodedFile) == pattern)
+do {
+    _ = try ImageInput.data(Data("invalid".utf8)).decode()
+    preconditionFailure("Invalid image accepted")
+} catch ImageInput.Failure.unreadable {}
+try ImageInput.checkSize(width: 8000, height: 6000)
+for (w, h) in [(8001, 6000), (1, 32769), (Int.max, Int.max)] {
+    do {
+        try ImageInput.checkSize(width: w, height: h)
+        preconditionFailure("Image exceeds import limit")
+    } catch ImageInput.Failure.tooLarge {}
+}
+print("PASS: PNG file and data inputs, corrupt data, dimension and pixel limits")
+
+func fixture(_ type: String, orientation: Int) -> Data {
+    let data = NSMutableData()
+    let writer = CGImageDestinationCreateWithData(data, type as CFString, 1, nil)!
+    let properties: [CFString: Any] = [
+        kCGImagePropertyOrientation: orientation,
+        kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFArtist: "ScreenSnipTest"]
+    ]
+    CGImageDestinationAddImage(writer, source, properties as CFDictionary)
+    precondition(CGImageDestinationFinalize(writer))
+    return data as Data
+}
+for type in ["public.jpeg", "public.tiff"] {
+    let rotated = try ImageInput.data(fixture(type, orientation: 6)).decode()
+    precondition(rotated.width == height && rotated.height == width)
+    let cleaned = try RedactionImage(rotated).pngData()
+    precondition(cleaned.range(of: Data("ScreenSnipTest".utf8)) == nil)
+}
+print("PASS: JPEG and TIFF orientation, metadata removed on PNG export")
+
+if CommandLine.arguments.contains("--benchmark") {
+    try runBenchmarks()
+}
+
+if CommandLine.arguments.contains("--appkit") {
+    try MainActor.assumeIsolated { try checkAppKit(png: originalPNG, file: temporaryURL) }
+    try MainActor.assumeIsolated { try AppController().checkEditorCopy(source) }
+    let heic = try ImageInput.data(fixture("public.heic", orientation: 1)).decode()
+    precondition(heic.width == width && heic.height == height)
+    print("PASS: HEIC import at original dimensions")
+}
+
+try checkAnnotations(source)
+checkCaptureSettings()
+#if compiler(>=6.0)
+if #available(macOS 14.4, *), CommandLine.arguments.contains("--window-check") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        checkWindowCapture()
+    }
+}
+#endif
+try checkPrivacy(source)
+if CommandLine.arguments.contains("--vision") { try checkVision() }
+
+let presentation = PresentationImage(width: width)
+let plain = try presentation.render(source)
+precondition(pixels(plain) == pattern)
+for format in PresentationImage.Format.allCases {
+    var style = PresentationImage(format: format, background: .ocean, width: width * 2, padding: 24, radius: 16, shadow: true)
+    let output = try style.render(source)
+    let file = try style.encode(output)
+    let reader = CGImageSourceCreateWithData(file as CFData, nil)!
+    precondition(CGImageSourceGetType(reader)! as String == format.type.identifier)
+    let decoded = try ImageInput.data(file).decode()
+    precondition(decoded.width == width * 2 + 48 && decoded.height == height * 2 + 48)
+    style.shadow = false
+    let flat = try style.render(source)
+    precondition(pixels(flat) != pixels(output))
+    style.background = .clear
+    let transparent = try style.render(source)
+    let corner = pixels(transparent)
+    precondition(corner[3] == (format == .jpeg ? 255 : 0))
+}
+do {
+    _ = try PresentationImage(width: 32768).dimensions(source)
+    preconditionFailure("Oversized export")
+} catch ImageInput.Failure.tooLarge {}
+print("PASS: PNG JPEG TIFF, dimensions, plain pixel fidelity, shadow, alpha and export size limit")
+let history = CaptureHistory()
+history.record(source)
+precondition(history.images.isEmpty)
+history.enable(true)
+for _ in 0..<12 { history.record(source) }
+history.record(plain)
+precondition(history.images.count == 10 && history.images.first === plain)
+history.clear()
+precondition(history.enabled && history.images.isEmpty)
+history.record(source)
+history.enable(false)
+precondition(history.images.isEmpty && !history.enabled)
+print("PASS: optional history is off by default, newest first, capped, cleared and released on disable")
+if CommandLine.arguments.contains("--appkit") {
+    MainActor.assumeIsolated {
+        let dialog = ExportDialog(source)
+        precondition(dialog.style.width == width && dialog.style.format == .png)
+        print("PASS: export panel initializes with original dimensions and PNG")
+    }
+}
+try checkStitching(source)
+if CommandLine.arguments.contains("--recording") {
+    MainActor.assumeIsolated { checkRecording() }
+}
+
+precondition(MaskColor.load(settings) == .black)
+for mask in MaskColor.palette + [MaskColor(0x2357ab)] {
+    mask.save(settings)
+    precondition(MaskColor.load(settings) == mask)
+    let test = RedactionImage(transparentSource)
+    try EditorTool.solid.apply(to: test, inside: area, color: mask)
+    let first = try test.pngData()
+    try test.redact([overlap], color: .black)
+    let second = try test.pngData()
+    try test.undo()
+    try test.undo()
+    try test.redo()
+    let repeated = try test.pngData()
+    precondition(repeated == first)
+    try test.redo()
+    let again = try test.pngData()
+    precondition(again == second)
+    let batch = RedactionImage(transparentSource)
+    try batch.redact([area], color: mask)
+    let expected = [UInt8(mask.rgb >> 16), UInt8(mask.rgb >> 8 & 255), UInt8(mask.rgb & 255), UInt8(255)]
+    for encoded in [first, try batch.pngData()] {
+        let decoded = try ImageInput.data(encoded).decode()
+        let bytes = pixels(decoded)
+        for y in 8..<47 {
+            for x in 13..<84 {
+                let pos = (y * width + x) * 4
+                precondition(Array(bytes[pos..<(pos + 4)]) == expected)
+            }
+        }
+        let sampled = try MaskColor.sample(decoded, at: CGPoint(x: 13.25, y: 8.5))
+        precondition(sampled == mask)
+    }
+}
+do {
+    _ = try MaskColor.sample(transparentSource, at: .zero)
+    preconditionFailure("Transparent sample accepted")
+} catch ImageError.rendering {}
+print("PASS: palette and custom RGB, persistence, opaque manual and batch PNG pixels, redo and eyedropper")
+
+let copiedHistory = CaptureHistory()
+copiedHistory.enable(true)
+copiedHistory.record(plain)
+copiedHistory.record(source)
+let copiedCapture = RedactionImage(source, isCapture: true)
+try copiedCapture.apply(.solid, inside: area)
+copiedHistory.forget(RedactionImage(source))
+precondition(copiedHistory.images.count == 2)
+copiedHistory.forget(copiedCapture)
+precondition(copiedHistory.images.count == 1 && copiedHistory.images[0] === plain)
+print("PASS: forgetting an edited capture preserves imports and unrelated history")
