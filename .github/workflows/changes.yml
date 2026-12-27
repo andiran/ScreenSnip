@@ -3,6 +3,8 @@ name: Classify changes
 on:
   workflow_call:
     outputs:
+      docs:
+        value: ${{ jobs.paths.outputs.docs }}
       ci:
         value: ${{ jobs.paths.outputs.ci }}
       swift:
@@ -18,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      docs: ${{ steps.classify.outputs.docs }}
       ci: ${{ steps.classify.outputs.ci }}
       swift: ${{ steps.classify.outputs.swift }}
       actions: ${{ steps.classify.outputs.actions }}
@@ -34,3 +37,6 @@ jobs:
       - name: Test routing rules when all checks are selected
         if: steps.classify.outputs.ci == 'true' && steps.classify.outputs.actions == 'true' && steps.classify.outputs.swift == 'true'
         run: bash .github/scripts/test-classify.sh
+      - name: Test runner retry policy with local fixtures
+        if: steps.classify.outputs.actions == 'true'
+        run: bash .github/scripts/test-retry.sh

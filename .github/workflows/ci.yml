@@ -21,7 +21,7 @@ jobs:
   test:
     needs: changes
     if: needs.changes.outputs.ci == 'true'
-    runs-on: ${{ github.run_attempt > 1 && 'macos-26-intel' || 'macos-latest' }}
+    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -31,3 +31,23 @@ jobs:
         run: zsh Tests/run.sh
       - name: Build universal app
         run: zsh Mac/build.sh "$RUNNER_TEMP/ScreenSnip-Mac.zip"
+
+  docs:
+    name: Check documentation
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install locked documentation tools
+        run: npm ci --prefix .github/docs-check --ignore-scripts --no-audit --no-fund
+      - name: Test documentation rules
+        run: node --test .github/docs-check/check.test.mjs
+      - name: Check Markdown, links, images and versions
+        run: node .github/docs-check/run.mjs

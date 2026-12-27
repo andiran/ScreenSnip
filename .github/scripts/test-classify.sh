@@ -18,7 +18,7 @@ check() {
   local result
   HEAD_SHA=$(git rev-parse HEAD)
   result=$(GITHUB_EVENT_NAME="$1" bash "$script")
-  [[ "$result" == "$(printf 'ci=%s\nswift=%s\nactions=%s' "$2" "$3" "$4")" ]] ||
+  [[ "$result" == "$(printf 'docs=%s\nci=%s\nswift=%s\nactions=%s' "$2" "$3" "$4" "$5")" ]] ||
     { echo "Unexpected $1 result: $result" >&2; exit 1; }
   BASE=$HEAD_SHA
 }
@@ -28,24 +28,26 @@ change() {
   git commit -qm fixture
 }
 change README.md docs/example.png
-check pull_request false false false
+check pull_request true false false false
 change Mac/app.swift
-check push true true false
+check push false true true false
 change .github/workflows/retry.yml
-check pull_request false false true
+check pull_request false false false true
 change .github/workflows/codeql.yml
-check push false true true
+check push false false true true
 change .github/workflows/ci.yml
-check push true false true
+check push true true false true
 change docs/notes.md Mac/new.swift .github/workflows/other.yml
-check pull_request true true true
+check pull_request true true true true
 git mv Mac/old.swift docs/renamed.md
 git commit -qm rename
-check push true true false
+check push true true true false
+change docs/new.md Mac/mixed.swift
+check push true true true false
 change unknown
-check pull_request true true true
-check schedule true true true
-check workflow_dispatch true true true
+check pull_request true true true true
+check schedule true true true true
+check workflow_dispatch true true true true
 BASE=0000000000000000000000000000000000000000
-check push true true true
+check push true true true true
 echo 'PASS: workflow path selection'
