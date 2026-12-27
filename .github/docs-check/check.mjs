@@ -1,4 +1,4 @@
-import { lint } from 'markdownlint/promise'
+import { checkFormat } from './format.mjs'
 import MarkdownIt from 'markdown-it'
 import Slugger from 'github-slugger'
 import { posix as path } from 'node:path'
@@ -9,18 +9,12 @@ const readmes = ['README.md', 'README.zh-TW.md']
 export async function check(files, probe) {
   const errors = []
   const docs = Object.fromEntries([...files].filter(([f]) => f.endsWith('.md')))
-  // Preserve bilingual prose, bold labels, literal "cd " and compact tables.
-  const config = { MD013:false, MD036:false, MD038:false, MD060:false,
-    MD033:{allowed_elements:['img','a']} }
-  for (const [file, issues] of Object.entries(await lint({strings:docs, config}))) {
-    for (const e of issues) errors.push(`${file}:${e.lineNumber} ${e.ruleNames[0]} ${e.ruleDescription}`)
-  }
-
   const links = [], anchors = new Map(), versions = []
   for (const [file, source] of Object.entries(docs)) {
     const slugger = new Slugger(), ids = new Set()
     anchors.set(file, ids)
     const tokens = parser.parse(source, {})
+    errors.push(...checkFormat(file, source, tokens))
     const add = (url, image) => links.push({file,url,image})
     function visit(t) {
       if (t.type === 'image') add(t.attrGet('src'), true)
