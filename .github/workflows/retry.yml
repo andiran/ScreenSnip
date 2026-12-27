@@ -1,0 +1,70 @@
+name: Retry unavailable macOS runner
+
+on:
+  workflow_run:
+    workflows: [CI, CodeQL]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    # Never check out or execute code from the triggering run.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt >= 1 &&
+      github.event.workflow_run.run_attempt <= 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+       github.event.workflow_run.path == '.github/workflows/codeql.yml')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: retry-macos-${{ github.event.workflow_run.id }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Retry only an unassigned macOS job with a runner allocation error
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          case "$ATTEMPT" in
+            1) delay=0 ;;
+            2) delay=120 ;;
+            3) delay=300 ;;
+            *) exit 0 ;;
+          esac
+          api="repos/$GITHUB_REPOSITORY"
+          run="$api/actions/runs/$RUN_ID"
+          job=$(gh api "$run/attempts/$ATTEMPT/jobs" --jq '
+            .jobs[] | select((.name == "test" or .name == "Analyze (swift)") and
+              (.conclusion == "cancelled" or .conclusion == "failure") and
+              (.labels | any(. == "macos-latest" or . == "macos-26-intel")) and
+              (.steps | length == 0) and (.runner_name // "") == "") | .id')
+          [[ "$job" =~ ^[0-9]+$ ]] || exit 0
+          messages=$(gh api "$api/check-runs/$job/annotations" --jq '.[].message')
+          [[ "$messages" == *"The job was not acquired by Runner of type hosted"* ]] || exit 0
+
+          echo "Runner unavailable on attempt $ATTEMPT. Retry in ${delay}s." >&2
+          if (( delay )); then sleep "$delay"; fi
+          # A newer PR commit or manual rerun must not be displaced by a stale retry.
+          state=$(gh api "$run")
+          jq -e --argjson n "$ATTEMPT" '
+            .run_attempt == $n and .status == "completed" and .conclusion == "failure"
+          ' <<< "$state" >/dev/null || exit 0
+          sha=$(jq -r .head_sha <<< "$state")
+          if [[ $(jq -r .event <<< "$state") == pull_request ]]; then
+            pr=$(jq -r '.pull_requests[0].number // empty' <<< "$state")
+            [[ "$pr" =~ ^[0-9]+$ ]] || exit 0
+            current=$(gh api "$api/pulls/$pr" --jq 'select(.state == "open") | .head.sha')
+          else
+            branch=$(jq -r '.head_branch | @uri' <<< "$state")
+            current=$(gh api "$api/branches/$branch" --jq .commit.sha)
+          fi
+          [[ "$current" == "$sha" ]] || exit 0
+          gh api --method POST "$api/actions/jobs/$job/rerun"
