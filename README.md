@@ -62,6 +62,18 @@ Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier 
 
 **Updating** — Download the new tag and follow its build instructions. The Git example checks out a tag in detached HEAD mode. With a clean working tree, run `git fetch --tags` and then `git switch --detach <new-tag>`, replacing the placeholder with the new tag.
 
+## Development build controls
+
+See the [illustrated guide and unreleased changes](docs/development/guide.md#english). These features apply to builds from this branch. The stable download above retains its original behavior.
+
+- Toggle thumbnails at the bottom left. A dot marks an unexported image. Switching back restores the tool, zoom and scroll position.
+- Hover over a thumbnail and click × to close that image. Command-W closes only the current image. Shift-Command-W closes the window. For an unsaved image, choose Save, Cancel or Discard.
+- Command-click to toggle individual images or Shift-click to select a range. Right-click a selected thumbnail to copy or save that image, or delete the selection. The batch prompt shows the total and unsaved counts. Cancelling keeps the entire group. Closing the active image selects the next surviving image, or the previous one at the end. Closing with × or Command-W keeps optional capture history. Confirming Delete also removes matching originals from capture history. Files on disk stay intact.
+- Drag to see pixel dimensions. Settings offers 2×, 4×, 8× or no loupe. For screen selections the loupe holds a temporary frame of the selected display from the start of the drag until selection ends. The final capture is taken separately.
+- Adjust position and dimensions in the preview. The app renders at output resolution. Select 1:1 and scroll to inspect actual pixels before applying. Cancel leaves the image intact. You can disable previews in Settings.
+- Copy asks by default. Return copies only. You can always copy only or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
+- Undo images share a 256 MiB budget across documents. Under memory pressure the app reduces this to 32 MiB and clears capture history while retaining open documents. This budget covers undo pixels only.
+
 ## Switch languages
 
 In the editor toolbar, open the language picker near the Copy button and choose **English** or **繁體中文（台灣）**.
@@ -93,7 +105,9 @@ Press Enter (Copy Only) to copy the image and keep editing. Choose Cancel to lea
 
 Open this submenu from More, File or the menu bar. Switch documents by number or close the current document. Each has independent edits and history. A dot marks unexported items. Open documents remain in memory separately from capture history. Join all documents horizontally or vertically in opening order, with transparent padding and flattened annotations. The result opens separately.
 
-For scrolling captures, exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds or at the image size limit.
+For scrolling captures, exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept.
+
+Scrolling captures and vertical joins above 48 MP or 32,768 rows split into ordered pages of at most 24 MP and 16,384 rows each. Vertical joins are capped at 96 MP. Check each page before sharing. Right-click a page and choose **Save All Open Pages in Group** to save each open page as a separate numbered PNG. Existing names get a suffix. All pages stay open, including any that failed to save. Redaction previews show the selection and its surroundings. Coordinates start at the top left of the current page.
 
 Recording starts after selection. Move the floating controls as needed. Finish to choose a destination or cancel to discard. GIF supports up to 15 seconds, 800 px longest side and 8 fps. Silent H.264 MP4 supports up to 10 minutes, 1920 px longest side and 24 fps. Recordings are not redacted. Temporary files are removed on normal completion or cancellation. Run `zsh Tests/run.sh --appkit --vision --window-check --recording` for synthetic encoding and test-window checks.
 
@@ -162,11 +176,11 @@ Open one PNG, JPEG, HEIC/HEIF or TIFF, paste an image or drop a file onto the ca
 
 ## Closing, undo and redo
 
-The menu bar option Clear Image on Close defaults to on. Closing releases the current image and undo history. Turning it off keeps both available via Show Editor. Save PNG closes the active document. The editor closes after the last document. Minimizing keeps the session open.
+The menu bar option Clear Image on Close defaults to on. Closing releases the current image and undo history. Turning it off keeps both available via Show Editor. Save PNG closes the active document by default. The editor closes after the last document. Minimizing keeps the session open.
 
 Before clearing, replacing or quitting with an unexported image, choose save, cancel or discard. Copy Only preserves the current unsaved state. Save a file if you need a lasting copy. Editing, undoing or redoing reactivates the prompt. A new edit after undo clears redo. Redo replays commands without storing additional image buffers.
 
-Undo retains up to 30 operations and an estimated 128 MiB of pixel data, evicting the oldest entries first. An oversized edit clears previous history and cannot itself be undone. The editor warns after such an edit. This budget excludes the current image and temporary rendering buffers.
+Each document retains up to 30 operations and an estimated 128 MiB of pixel data, evicting the oldest entries first. An oversized edit clears previous history and cannot itself be undone. The editor warns after such an edit. This budget excludes the current image and temporary rendering buffers.
 
 ## Tests
 
@@ -178,6 +192,8 @@ zsh Tests/run.sh
 
 Run `zsh Tests/run.sh --benchmark` for 4K, 5K and 6K timings (median of three operations on synthetic images). On a Mac with a desktop session, add `--appkit` to check a private pasteboard, empty editor layout and HEIC decoding.
 
+In a development checkout, add `--web-scroll` for a local WebKit page with fictional data, private pasteboard and temporary PNG round trips. Use `--stress` separately for a 96 MP workload and simulated memory pressure callbacks. Both need a desktop session. The stress test can use hundreds of MiB. To measure the test process separately from the compiler, use Instruments or run the compiled test executable under `/usr/bin/time -l`.
+
 Tests use synthetic pixels and do not capture your desktop. On macOS 14.4 or later with a Swift 6 compiler, `--window-check` captures only the test process’s own solid-color window. AppKit and capture code live in Mac/. Image processing and undo live in Shared/.
 
 ## Privacy
@@ -185,7 +201,7 @@ Tests use synthetic pixels and do not capture your desktop. On macOS 14.4 or lat
 OCR and privacy detection run locally and can miss sensitive details. Review the output before sharing. Optional capture history retains unredacted originals. Recordings, saved files and shared copies survive closing the editor.
 
 - **Capture** — Screen capture and recording require screen recording access. It uses ScreenCaptureKit with audio disabled. The macOS 13 fallback starts a short stream for one frame. Capture begins from a user action. Screenshots are processed in memory.
-- **Retention** — The app stores the language, close preferences, shortcuts, delay and capture action in local user defaults. Undo data may include unredacted pixels. Closing the editor releases the document by default. Turning off the preference, minimizing or hiding retains it. Quitting ends the session. Releasing references does not guarantee secure erasure of memory or OS snapshots.
+- **Retention** — Local defaults store language, close behavior, shortcuts, delay, capture action, sidebar visibility, copy/save behavior, loupe and preview preferences. Each open document keeps its own edits. Thumbnails draw the current edits. Copy and Delete removes the current document and corresponding capture history entry after copying successfully. Other documents, independent copies and files remain. Undo data may include unredacted pixels. Closing the editor releases the document by default. Turning off the preference, minimizing or hiding retains it. Quitting ends the session. Releasing references does not guarantee secure erasure of memory or OS snapshots.
 - **Sharing** — Copy requests a local-only clipboard. Other local software may read or retain copied images. Save writes a flattened PNG to your selected destination. Synced folders may upload files. Closing leaves clipboard contents and saved files untouched.
 - **Network** — The app has no analytics, account system, upload service or network entitlements. The separate, optional maintainer script for notarization sends the packaged app to Apple. It is never run by the screenshot app.
 
