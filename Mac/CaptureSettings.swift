@@ -93,6 +93,10 @@ struct CaptureArea: Equatable {
     private let action = NSPopUpButton()
     private let modifiers = CaptureMode.allCases.map { _ in NSPopUpButton() }
     private let keys = CaptureMode.allCases.map { _ in NSPopUpButton() }
+    private let copyMode = NSPopUpButton()
+    private let saveMode = NSPopUpButton()
+    private let magnifier = NSPopUpButton()
+    private let preview = NSButton(checkboxWithTitle: L.text("預覽遮蔽與裁切", "Preview redactions and crops"), target: nil, action: nil)
     private let grid: NSGridView
 
     override init() {
@@ -107,13 +111,22 @@ struct CaptureArea: Equatable {
             keys[i].addItems(withTitles: [L.off] + CaptureShortcut.keys)
             rows.append([NSTextField(labelWithString: mode.title), modifiers[i], keys[i]])
         }
+        copyMode.addItems(withTitles: [L.text("每次詢問", "Always Ask"), L.text("只複製", "Copy Only"),
+                                       L.text("複製並刪除（不再詢問）", "Copy and Delete Without Asking")])
+        saveMode.addItems(withTitles: [L.text("關閉目前文件", "Close Document"), L.text("繼續編輯", "Keep Editing"),
+                                       L.text("關閉文件並隱藏編輯器", "Close Document and Hide Editor")])
+        magnifier.addItems(withTitles: [L.off, "2×", "4×", "8×"])
+        rows += [[NSTextField(labelWithString: L.text("編輯器複製", "Editor copy")), copyMode, NSView()],
+                 [NSTextField(labelWithString: L.save), saveMode, NSView()],
+                 [NSTextField(labelWithString: L.text("框選放大鏡", "Selection loupe")), magnifier, NSView()],
+                 [NSView(), preview, NSView()]]
         grid = NSGridView(views: rows)
         super.init()
         grid.rowSpacing = 10
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
-        for i in 0...1 { grid.row(at: i).mergeCells(in: NSRange(location: 1, length: 2)) }
+        for i in rows.indices where i < 2 || i >= rows.count - 4 { grid.row(at: i).mergeCells(in: NSRange(location: 1, length: 2)) }
         grid.row(at: 1).bottomPadding = 10
         grid.frame.size = grid.fittingSize
     }
@@ -135,8 +148,23 @@ struct CaptureArea: Equatable {
                         })
     }
 
+    func setEditor(_ value: EditorPreferences) {
+        copyMode.selectItem(at: value.copy.rawValue)
+        saveMode.selectItem(at: value.save.rawValue)
+        magnifier.selectItem(at: EditorPreferences.magnifications.firstIndex(of: value.magnification) ?? 2)
+        preview.state = value.preview ? .on : .off
+    }
+
+    var editorValue: EditorPreferences {
+        EditorPreferences(copy: EditorPreferences.Copy(rawValue: copyMode.indexOfSelectedItem) ?? .ask,
+                          save: EditorPreferences.Save(rawValue: saveMode.indexOfSelectedItem) ?? .close,
+                          preview: preview.state == .on,
+                          magnification: EditorPreferences.magnifications[magnifier.indexOfSelectedItem])
+    }
+
     func run(_ settings: CaptureSettings, apply: (CaptureSettings) -> String?) {
         set(settings)
+        setEditor(.load())
         let alert = NSAlert()
         alert.messageText = L.settings
         let hint = L.text("選定目標後才開始倒數。直接複製、釘選或儲存會略過遮蔽編輯。",
@@ -153,10 +181,11 @@ struct CaptureArea: Equatable {
                     alert.informativeText = L.text("快捷鍵重複，請改用不同組合。", "Choose a different shortcut for each action.")
                     continue
                 }
-                guard let error = apply(value) else { return }
+                guard let error = apply(value) else { editorValue.store(); return }
                 alert.informativeText = error
             case .alertThirdButtonReturn:
                 set(CaptureSettings())
+                setEditor(EditorPreferences())
                 alert.informativeText = hint
             default: return
             }

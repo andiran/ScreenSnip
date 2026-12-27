@@ -314,6 +314,20 @@ for type in ["public.jpeg", "public.tiff"] {
 }
 print("PASS: JPEG and TIFF orientation, metadata removed on PNG export")
 
+if CommandLine.arguments.contains("--web-scroll") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        checkScrollingWebPage()
+    }
+}
+
+if CommandLine.arguments.contains("--stress") {
+    try MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        try AppController().checkPressure(source)
+    }
+}
+
 if CommandLine.arguments.contains("--benchmark") {
     try runBenchmarks()
 }
@@ -321,6 +335,7 @@ if CommandLine.arguments.contains("--benchmark") {
 if CommandLine.arguments.contains("--appkit") {
     try MainActor.assumeIsolated { try checkAppKit(png: originalPNG, file: temporaryURL) }
     try MainActor.assumeIsolated { try AppController().checkEditorCopy(source) }
+    try MainActor.assumeIsolated { try AppController().checkRelease223(source) }
     let heic = try ImageInput.data(fixture("public.heic", orientation: 1)).decode()
     precondition(heic.width == width && heic.height == height)
     print("PASS: HEIC import at original dimensions")
@@ -384,6 +399,7 @@ if CommandLine.arguments.contains("--appkit") {
     }
 }
 try checkStitching(source)
+try checkLongPages(source)
 if CommandLine.arguments.contains("--recording") {
     MainActor.assumeIsolated { checkRecording() }
 }

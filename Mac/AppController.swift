@@ -23,25 +23,49 @@ import UniformTypeIdentifiers
     private let status = NSTextField(labelWithString: L.shortcut)
     private let effectPicker = NSSegmentedControl(labels: EditorTool.effects.map { $0.label }, trackingMode: .selectOne,
                                                   target: nil, action: nil)
-    private var documents: [RedactionImage] = []
-    private var active = 0
+    private let workspace = DocumentWorkspace()
+    private var documents: [RedactionImage] { workspace.documents }
+    private var active: Int { workspace.active }
+    private var viewState: DocumentViewState {
+        DocumentViewState(tool: tool, scale: scaleMode, origin: viewport.contentView.bounds.origin,
+                          selection: canvas.selectedID)
+    }
     private var recording: Recording?
     private var screenshot: RedactionImage? {
-        get { documents.indices.contains(active) ? documents[active] : nil }
+        get { workspace.current }
         set {
-            if let newValue {
-                documents.append(newValue)
-                active = documents.count - 1
-            } else {
-                documents.removeAll()
-                active = 0
-            }
+            if let newValue { workspace.append(newValue, leaving: viewState) }
+            else { workspace.clear() }
         }
     }
+    private lazy var strip = DocumentStrip(workspace)
+    private let sidebar = NSScrollView()
+    private var stripWidth: NSLayoutConstraint!
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+    private lazy var sidebarButton = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)!,
+                                              target: self, action: #selector(toggleSidebar))
+
+    @objc private func toggleSidebar() {
+        UserDefaults.standard.set(stripWidth.constant > 0, forKey: "hideDocumentStrip")
+        refreshSidebar()
+    }
+
+    private func refreshSidebar() {
+        let visible = !documents.isEmpty && !UserDefaults.standard.bool(forKey: "hideDocumentStrip")
+        stripWidth.constant = visible ? 144 : 0
+        sidebar.isHidden = !visible
+        sidebarButton.isEnabled = !documents.isEmpty && !busy
+        sidebarButton.toolTip = L.text("顯示或隱藏圖片清單", "Toggle image sidebar")
+        sidebarButton.setAccessibilityLabel(sidebarButton.toolTip)
+        window.contentView?.layoutSubtreeIfNeeded()
+        strip.refresh()
+    }
+
     private var regionCapture: RegionCapture?
     private var importing = false
     private var scanning = false
-    private var busy: Bool { regionCapture != nil || recording != nil || importing || scanning }
+    private var processing = false
+    private var busy: Bool { processing || regionCapture != nil || recording != nil || importing || scanning }
     private lazy var privacyButton = button(L.privacy, symbol: "shield.lefthalf.filled", action: #selector(scanPrivacy))
     private lazy var textButton = button(L.ocr, symbol: "text.viewfinder", action: #selector(scanText))
     private let emptyState = EmptyState()
@@ -53,6 +77,7 @@ import UniformTypeIdentifiers
     private var clearOnClose: Bool { UserDefaults.standard.bool(forKey: clearKey) }
     private var statusItem: NSStatusItem?
     private let hotKeys = CaptureHotKeys()
+    private var preferences = EditorPreferences.load()
     private var settings = CaptureSettings.load()
     private var lastArea: CaptureArea?
     private let pins = PinnedImages()
@@ -65,8 +90,25 @@ import UniformTypeIdentifiers
     private lazy var copyButton = button(L.copy, symbol: "doc.on.doc", action: #selector(copyImage))
     private lazy var saveButton = button(L.save, symbol: "square.and.arrow.down", action: #selector(save))
 
+    private var undoBudget = 256 * 1024 * 1024
+
+    private func handlePressure(_ event: DispatchSource.MemoryPressureEvent) {
+        let low = !event.intersection([.warning, .critical]).isEmpty
+        undoBudget = (low ? 32 : 256) * 1024 * 1024
+        guard low else { return }
+        let count = workspace.trimUndo(limit: undoBudget)
+        history.clear()
+        updateControls()
+        if count > 0 { status.stringValue = L.text("記憶體不足，已縮減復原紀錄。", "Low memory. Undo history reduced.") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: [clearKey: true])
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.handlePressure(self.pressure.data)
+        }
+        pressure.resume()
         hotKeys.register(settings) { [weak self] mode in self?.requestCapture(mode) }
         configureMenus()
         configureWindow()
@@ -82,14 +124,14 @@ import UniformTypeIdentifiers
         if clearOnClose && !window.isVisible && screenshot != nil { showEditor() }
     }
 
-    private func confirmDiscard(_ action: String, clearing: Bool = true) -> Bool {
+    private func confirmDiscard(_ action: String, index: Int? = nil) -> Bool {
         guard !prompting, !busy, window.attachedSheet == nil else { return false }
-        guard let screenshot, screenshot.needsConfirmation(clearing: clearing) else { return true }
+        guard let screenshot = index.map({ documents[$0] }) ?? screenshot, screenshot.needsConfirmation(clearing: true) else { return true }
         prompting = true
         defer { prompting = false }
         showEditor()
         let alert = NSAlert()
-        alert.messageText = L.saveQuestion
+        alert.messageText = (index.map { "#\($0 + 1) · " } ?? "") + L.saveQuestion
         alert.informativeText = L.discardWarning
         alert.addButton(withTitle: L.saveAs)
         alert.addButton(withTitle: L.cancel).keyEquivalent = "\u{1b}"
@@ -193,6 +235,7 @@ import UniformTypeIdentifiers
         emptyState.install(on: canvas, target: self, openAction: #selector(openImage), pasteAction: #selector(pasteImage))
         canvas.registerForDraggedTypes(ImageInput.pasteboardTypes)
         canvas.onDrop = { [weak self] board in self?.receive(board) ?? false }
+        canvas.magnification = preferences.magnification
         canvas.onSelection = { [weak self] area in self?.applyEffect(area) }
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.textColor = .secondaryLabelColor
@@ -202,7 +245,17 @@ import UniformTypeIdentifiers
         let drawing = annotationBar.view
         drawing.insertArrangedSubview(privacyButton, at: 1)
         drawing.insertArrangedSubview(textButton, at: 2)
-        for view in [toolbar, editBar, drawing, viewport, status] {
+        sidebar.hasVerticalScroller = true
+        sidebar.scrollerStyle = .overlay
+        sidebar.documentView = strip
+        strip.select = { [weak self] index, flags in
+            guard let self, !self.busy, !self.panelOpen else { return }
+            self.selectDocument(index, modifiers: flags)
+        }
+        strip.close = { [weak self] index in self?.closeThumbnail(index) }
+        strip.context = { [weak self] index in self?.thumbnailMenu(index) }
+        stripWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
+        for view in [toolbar, editBar, drawing, viewport, status, sidebar, sidebarButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -217,10 +270,16 @@ import UniformTypeIdentifiers
             drawing.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
             drawing.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
             viewport.topAnchor.constraint(equalTo: drawing.bottomAnchor, constant: 12),
-            viewport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stripWidth,
+            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: viewport.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: viewport.bottomAnchor),
+            viewport.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             viewport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             status.topAnchor.constraint(equalTo: viewport.bottomAnchor, constant: 11),
-            status.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            sidebarButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            sidebarButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            status.leadingAnchor.constraint(equalTo: sidebarButton.trailingAnchor, constant: 10),
             status.trailingAnchor.constraint(lessThanOrEqualTo: toolbar.trailingAnchor),
             status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
         ])
@@ -266,6 +325,7 @@ import UniformTypeIdentifiers
             effectPicker.setLabel(tool.label, forSegment: index)
         }
         annotationBar.refreshLanguage()
+        refreshSidebar()
         status.stringValue = screenshot == nil ? L.hint : tool.hint
         canvas.needsDisplay = true
     }
@@ -314,7 +374,10 @@ import UniformTypeIdentifiers
         file.addItem(workspaceMenu())
         file.addItem(menuItem(L.decorate, action: #selector(decorate), key: "e"))
         file.addItem(menuItem(L.save, action: #selector(save), key: "s"))
-        file.addItem(withTitle: L.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(pageSaveItem())
+        file.addItem(menuItem(L.text("關閉目前文件", "Close Current Document"), action: #selector(closeActive), key: "w"))
+        let closeWindow = file.addItem(withTitle: L.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeWindow.keyEquivalentModifierMask = [.command, .shift]
         let fileItem = NSMenuItem()
         fileItem.submenu = file
         main.addItem(fileItem)
@@ -421,8 +484,11 @@ import UniformTypeIdentifiers
             self.settings.save()
             return nil
         }
+        preferences = .load()
+        canvas.magnification = preferences.magnification
         prompting = false
         configureMenus()
+        updateControls()
     }
 
     @objc private func scanPrivacy() { analyze(detect: true) }
@@ -737,12 +803,15 @@ import UniformTypeIdentifiers
             showNewImage()
             return
         case .copy:
+            if image.width * image.height >= 2_000_000 {
+                processCapture(document, destination: nil, restoreEditor: restoreEditor)
+                return
+            }
             do {
                 try PNGClipboard.write(document.pngData())
                 status.stringValue = L.copied
             } catch {
-                status.stringValue = L.copyError
-                showEditor()
+                recoverCapture(document, message: L.copyError)
                 return
             }
         case .pin:
@@ -753,33 +822,107 @@ import UniformTypeIdentifiers
             let panel = savePanel()
             let accepted = panel.runModal() == .OK
             prompting = false
-            if accepted, let url = panel.url, !writePNG(document, to: url) {
-                showEditor()
-                return
+            if accepted, let url = panel.url {
+                if image.width * image.height >= 2_000_000 {
+                    processCapture(document, destination: url, restoreEditor: restoreEditor)
+                    return
+                }
+                if !saveCapture(document, to: url) { return }
             }
         }
         if restoreEditor { showEditor() }
     }
 
+    private func processCapture(_ document: RedactionImage, destination: URL?, restoreEditor: Bool) {
+        processing = true
+        updateControls()
+        status.stringValue = L.text("處理中…", "Processing…")
+        let copy = document.snapshot()
+        ImageJobs.run({ () throws -> Data? in
+            let data = try copy.pngData()
+            guard let destination else { return data }
+            try data.write(to: destination, options: .atomic)
+            return nil
+        }) { [weak self] result in
+            guard let self else { return }
+            self.processing = false
+            self.updateControls()
+            do {
+                if let data = try result.get() { try PNGClipboard.write(data) }
+                self.status.stringValue = destination == nil ? L.copied : L.saved
+                if restoreEditor { self.showEditor() }
+            } catch {
+                self.recoverCapture(document, message: destination == nil ? L.copyError : L.saveError)
+            }
+        }
+    }
+
+    private func saveCapture(_ document: RedactionImage, to url: URL) -> Bool {
+        if writePNG(document, to: url) { return true }
+        recoverCapture(document, message: L.saveError)
+        return false
+    }
+
+    private func recoverCapture(_ document: RedactionImage, message: String) {
+        screenshot = document
+        restoreView(DocumentViewState(), reveal: true)
+        status.stringValue = message + L.text(" 已保留新截圖。", " New capture kept open.")
+    }
+
+    private func performJob<T>(for document: RedactionImage, failure: String,
+                               work: @escaping () throws -> T, finish: @escaping (T) -> Void) {
+        guard !busy, screenshot === document else { return }
+        processing = true
+        updateControls()
+        status.stringValue = L.text("處理中…", "Processing…")
+        ImageJobs.run(work) { [weak self] result in
+            guard let self else { return }
+            self.processing = false
+            self.updateControls()
+            guard self.screenshot === document else { return }
+            switch result {
+            case let .success(value): finish(value)
+            case .failure: self.status.stringValue = failure
+            }
+        }
+    }
+
     private func applyEffect(_ area: CGRect) {
         guard !busy, !panelOpen, let screenshot else { return }
-        do {
-            try tool.apply(to: screenshot, inside: area, color: mask)
-            updateControls()
-            switch tool {
-            case .crop:
-                tool = .solid
-                showNewImage()
-                status.stringValue = String(format: L.cropped, screenshot.image.width, screenshot.image.height)
-            case .solid: status.stringValue = L.solidDone
-            case .mosaic: status.stringValue = L.mosaicDone
-            case .blur: status.stringValue = L.blurDone
-            case .select, .mark: return
-            }
-            if !screenshot.canUndo { status.stringValue += L.tooLarge }
-        } catch {
-            status.stringValue = tool == .crop ? L.cropError : L.editError
+        let selected = tool, ink = mask
+        let failure = selected == .crop ? L.cropError : L.editError
+        if preferences.preview {
+            prompting = true
+            defer { prompting = false }
+            do {
+                let dialog = try EditPreview(screenshot, area: area, tool: selected, mask: ink)
+                guard let (result, color) = dialog.run(), self.screenshot === screenshot else { return }
+                if selected == .solid && color != ink { setMask(color) }
+                finishEdit(screenshot, result, selected)
+            } catch { status.stringValue = failure }
+        } else {
+            let result = screenshot.snapshot()
+            performJob(for: screenshot, failure: failure, work: {
+                try selected.apply(to: result, inside: area, color: ink)
+                return result
+            }) { self.finishEdit(screenshot, $0, selected) }
         }
+    }
+
+    private func finishEdit(_ document: RedactionImage, _ result: RedactionImage, _ selected: EditorTool) {
+        document.acceptEdit(result)
+        updateControls()
+        switch selected {
+        case .crop:
+            tool = .solid
+            showNewImage()
+            status.stringValue = String(format: L.cropped, document.image.width, document.image.height)
+        case .solid: status.stringValue = L.solidDone
+        case .mosaic: status.stringValue = L.mosaicDone
+        case .blur: status.stringValue = L.blurDone
+        case .select, .mark: return
+        }
+        if !document.canUndo { status.stringValue += L.tooLarge }
     }
 
     // While a panel is up, editing shortcuts belong to its text field.
@@ -822,34 +965,25 @@ import UniformTypeIdentifiers
         prompting = true
         defer { prompting = wasPrompting }
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L.text("要如何複製目前圖片？", "How would you like to copy this image?")
-        alert.informativeText = L.text(
-            "「只複製」會保留圖片，讓你繼續編輯。\n「複製並刪除」會在複製成功後關閉編輯器，清除目前圖片、復原紀錄及對應的截圖歷史，且無法復原。其他文件和磁碟上的原始檔會保留。",
-            "Copy Only keeps the image open for editing.\nCopy and Delete closes the editor and permanently removes this image, its undo history and its capture history entry after copying. Other documents and files on disk are kept.")
-        alert.addButton(withTitle: L.text("只複製", "Copy Only")).keyEquivalent = "\r"
-        alert.addButton(withTitle: L.text("不要", "Cancel")).keyEquivalent = "\u{1b}"
-        let confirm = alert.addButton(withTitle: L.text("複製並刪除", "Copy and Delete"))
-        confirm.hasDestructiveAction = true
-        let panel = alert.window
-        let choice: NSApplication.ModalResponse = {
-            // Scope Return and keypad Enter to this alert, including when a button has focus.
-            let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.window === panel, NSApp.modalWindow === panel,
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                      event.keyCode == 36 || event.keyCode == 76 else { return event }
-                if !event.isARepeat { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
-                return nil
-            }
-            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-            return alert.runModal()
-        }()
+        let choice = CopyPrompt.choose(preferences.copy)
         guard choice == .alertFirstButtonReturn || choice == .alertThirdButtonReturn,
               screenshot === document else { return }
 
         let output = rendered.map { RedactionImage($0) } ?? document
-        try PNGClipboard.write(output.pngData(), to: board)
+        if output.image.width * output.image.height >= 2_000_000 {
+            let copy = output.snapshot()
+            performJob(for: document, failure: L.copyError, work: { try copy.pngData() }) { data in
+                do { try self.completeCopy(data, document, choice, board) }
+                catch { self.status.stringValue = L.copyError }
+            }
+            return
+        }
+        try completeCopy(output.pngData(), document, choice, board)
+    }
+
+    private func completeCopy(_ data: Data, _ document: RedactionImage,
+                              _ choice: NSApplication.ModalResponse, _ board: NSPasteboard) throws {
+        try PNGClipboard.write(data, to: board)
         if choice == .alertFirstButtonReturn {
             status.stringValue = L.copied
             return
@@ -858,12 +992,7 @@ import UniformTypeIdentifiers
         history.forget(document)
         // Closing the window can clear every document via windowWillClose.
         window.orderOut(nil)
-        documents.remove(at: active)
-        if documents.isEmpty {
-            clearDocument()
-        } else {
-            selectDocument(min(active, documents.count - 1), reveal: false)
-        }
+        removeActive(reveal: false)
     }
 
     private func savePanel() -> NSSavePanel {
@@ -889,6 +1018,7 @@ import UniformTypeIdentifiers
     @objc private func save() {
         guard !prompting, !busy, let screenshot, window.attachedSheet == nil else { return }
         let panel = savePanel()
+        if let page = screenshot.page { panel.nameFieldStringValue = PageExport.name(page) }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             panel.orderOut(nil)
@@ -896,14 +1026,36 @@ import UniformTypeIdentifiers
         }
     }
 
-    // A successful save closes just the current document.
+    // Apply the selected behavior only after a successful write.
     // A failed save keeps the editor and image so the user can try again.
     private func finishSave(_ document: RedactionImage, to url: URL) {
-        guard writePNG(document, to: url) else { return }
-        removeActive()
+        guard !busy, screenshot === document else { return }
+        if document.image.width * document.image.height >= 2_000_000 {
+            let copy = document.snapshot()
+            performJob(for: document, failure: L.saveError, work: {
+                try copy.pngData().write(to: url, options: .atomic)
+            }) { _ in
+                document.markExported()
+                self.status.stringValue = L.saved
+                self.afterSave()
+            }
+        } else if writePNG(document, to: url) { afterSave() }
+    }
+
+    private func afterSave() {
+        switch preferences.save {
+        case .close: removeActive()
+        case .keep: updateControls()
+        case .hide:
+            window.orderOut(nil)
+            removeActive(reveal: false)
+        }
     }
 
     private func updateControls() {
+        let trimmed = workspace.trimUndo(limit: undoBudget)
+        refreshSidebar()
+        if trimmed > 0 { status.stringValue = L.text("已縮減舊復原紀錄。", "Older undo history reduced.") }
         window.title = L.title + (documents.isEmpty ? "" : "   ·   " + String(active + 1) + " / " + String(documents.count))
         canvas.image = screenshot?.image
         canvas.annotations = screenshot?.annotations ?? []
@@ -917,7 +1069,11 @@ import UniformTypeIdentifiers
         effectPicker.isEnabled = editable
         undoButton.isEnabled = !busy && screenshot?.canUndo == true
         redoButton.isEnabled = !busy && screenshot?.canRedo == true
-        copyButton.toolTip = L.text("複製圖片並選擇是否保留", "Copy and choose whether to keep this image")
+        switch preferences.copy {
+        case .ask: copyButton.toolTip = L.text("複製圖片並選擇是否保留", "Copy and choose whether to keep this image")
+        case .keep: copyButton.toolTip = L.text("只複製", "Copy Only")
+        case .discard: copyButton.toolTip = L.text("複製並刪除目前文件", "Copy and delete current document")
+        }
         copyButton.isEnabled = editable
         saveButton.isEnabled = editable
         exportButton.isEnabled = editable
@@ -940,6 +1096,7 @@ extension AppController: NSMenuItemValidation {
         }
         switch menuItem.action {
         case #selector(joinDocuments(_:)): return documents.count > 1
+        case #selector(savePages): return screenshot?.page != nil
         case #selector(closeActive): return screenshot != nil
         case #selector(zoomIn): return larger.isEnabled
         case #selector(zoomOut): return smaller.isEnabled
@@ -1035,6 +1192,7 @@ extension AppController: NSMenuDelegate {
                 guard panel.runModal() == .OK, let url = panel.url else { return }
                 try style.encode(rendered).write(to: url, options: .atomic)
                 screenshot.markExported()
+                refreshSidebar()
                 status.stringValue = L.text("已另存圖片。", "Image exported.")
             case .copy:
                 try confirmAndCopy(screenshot, rendered: rendered)
@@ -1072,6 +1230,7 @@ extension AppController {
             item.tag = i
             menu.addItem(item)
         }
+        if screenshot?.page != nil { menu.addItem(pageSaveItem()) }
         menu.addItem(menuItem(L.text("關閉目前文件", "Close Current Document"), action: #selector(closeActive)))
         menu.addItem(.separator())
         for (i, doc) in documents.enumerated() {
@@ -1083,13 +1242,22 @@ extension AppController {
         }
     }
 
-    private func selectDocument(_ index: Int, reveal: Bool = true) {
-        guard documents.indices.contains(index) else { return }
-        active = index
-        tool = .solid
+    private func restoreView(_ state: DocumentViewState, reveal: Bool) {
+        scaleMode = state.scale
+        tool = state.tool
         updateControls()
+        if let id = state.selection, canvas.annotations.contains(where: { $0.id == id }) {
+            canvas.selectedID = id
+        }
+        canvas.scroll(state.origin)
+        window.makeFirstResponder(canvas)
         if reveal { showEditor() }
-        showNewImage()
+    }
+
+    private func selectDocument(_ index: Int, modifiers: NSEvent.ModifierFlags = [], preserveGroup: Bool = false) {
+        guard !busy, documents.indices.contains(index) else { return }
+        let state = workspace.select(index, leaving: viewState, modifiers: modifiers, preserveGroup: preserveGroup)
+        restoreView(state, reveal: true)
     }
 
     @objc private func switchDocument(_ item: NSMenuItem) { selectDocument(item.tag) }
@@ -1101,32 +1269,145 @@ extension AppController {
             if active != i { selectDocument(i) }
             guard confirmDiscard(action) else { return false }
         }
-        active = original
+        if active != original { selectDocument(original) }
         return true
     }
 
-    @objc private func closeActive() {
-        if confirmDiscard(L.close) { removeActive() }
+    private func thumbnailMenu(_ index: Int) -> NSMenu? {
+        guard !busy, !panelOpen, documents.indices.contains(index) else { return nil }
+        selectDocument(index, preserveGroup: true)
+        let menu = NSMenu()
+        let count = workspace.selected.count
+        menu.addItem(menuItem(L.copyImage + " #\(index+1)", action: #selector(copyImage)))
+        menu.addItem(menuItem(L.save + " #\(index+1)…", action: #selector(save)))
+        menu.addItem(.separator())
+        if screenshot?.page != nil { menu.addItem(pageSaveItem()) }
+        let label = count > 1 ? L.text("刪除所選的 \(count) 張圖片", "Delete \(count) Selected Images")
+                              : L.text("刪除圖片", "Delete Image")
+        menu.addItem(menuItem(label, action: #selector(deleteSelected)))
+        return menu
     }
 
-    private func removeActive() {
-        guard documents.indices.contains(active) else { return }
-        documents.remove(at: active)
-        if documents.isEmpty {
+    @objc private func deleteSelected() {
+        guard !busy, !panelOpen, screenshot != nil else { return }
+        let group = workspace.selected
+        guard !group.isEmpty else { return }
+        let unsaved = group.filter { !documents[$0].isExported }.count
+        prompting = true
+        defer { prompting = false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L.text("刪除所選的 \(group.count) 張圖片？", "Delete \(group.count) selected images?")
+        alert.informativeText = L.text("其中 \(unsaved) 張尚未儲存。將移除所選文件、復原紀錄和對應的截圖歷史。其他文件和磁碟上的原始檔會保留。",
+            "\(unsaved) unsaved. Selected documents, undo history and matching capture history will be removed. Other documents and files on disk stay intact.")
+        alert.addButton(withTitle: L.cancel).keyEquivalent = "\r"
+        alert.addButton(withTitle: L.text("刪除所選圖片", "Delete Selected Images")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        for index in group { history.forget(documents[index]) }
+        if let state = workspace.remove(group) { restoreView(state, reveal: true) }
+        else { clearDocument(); window.close() }
+    }
+
+    private func closeThumbnail(_ index: Int) {
+        guard documents.indices.contains(index), confirmDiscard(L.close, index: index) else { return }
+        if index == active { removeActive() }
+        else {
+            _ = workspace.remove(IndexSet(integer: index))
+            updateControls()
+        }
+    }
+
+    @objc private func closeActive() { closeThumbnail(active) }
+
+    private func removeActive(reveal: Bool = true) {
+        if let state = workspace.removeCurrent() {
+            restoreView(state, reveal: reveal)
+        } else {
             clearDocument()
-            window.close()
-        } else { selectDocument(min(active, documents.count - 1)) }
+            if reveal { window.close() }
+        }
+    }
+
+    private func openPages(_ pages: [CGImage], capture: Bool, message: String? = nil) {
+        guard !pages.isEmpty else { return }
+        let first = documents.count
+        let group = UUID(), prefix = PageExport.prefix()
+        for (index, image) in pages.enumerated() {
+            let info = pages.count > 1 ? RedactionImage.Page(group: group, number: index + 1,
+                                                             count: pages.count, prefix: prefix) : nil
+            workspace.append(RedactionImage(image, isCapture: capture, page: info),
+                             leaving: index == 0 ? viewState : DocumentViewState())
+        }
+        restoreView(workspace.select(first, leaving: DocumentViewState()), reveal: true)
+        if pages.count > 1 {
+            status.stringValue = L.text("已分成 \(pages.count) 頁，可右鍵儲存整組。", "Split into \(pages.count) pages. Right-click to save the group.")
+        } else if capture {
+            status.stringValue = L.text("請檢查接縫和遺漏內容。", "Check seams and missing content.")
+        }
+        if let message { status.stringValue = message + " " + status.stringValue }
+    }
+
+    private func pageSaveItem() -> NSMenuItem {
+        menuItem(L.text("儲存這組所有開啟的分頁…", "Save All Open Pages in Group…"), action: #selector(savePages))
+    }
+
+    @objc private func savePages() {
+        guard !busy, !panelOpen, let document = screenshot, document.page != nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L.text("儲存分頁", "Save Pages")
+        panel.message = L.text("同名檔案會自動編號。完成後保留所有分頁。", "Existing names get a suffix. All pages stay open.")
+        prompting = true
+        let accepted = panel.runModal() == .OK
+        prompting = false
+        if accepted, let folder = panel.url { saveGroup(document, to: folder) }
+    }
+
+    private func saveGroup(_ document: RedactionImage, to folder: URL) {
+        guard !busy, let group = document.page?.group else { return }
+        let pages = documents.filter { $0.page?.group == group }
+        let copies = pages.map { $0.snapshot() }
+        performJob(for: document, failure: L.saveError, work: { PageExport.batch(copies, in: folder) }) { results in
+            var failed: [String] = []
+            for (page, result) in zip(pages, results) {
+                if case .success = result { page.markExported() }
+                else if let info = page.page { failed.append(String(info.number)) }
+            }
+            self.refreshSidebar()
+            let saved = pages.count - failed.count
+            self.status.stringValue = L.text("已儲存 \(saved)/\(pages.count) 頁。", "Saved \(saved)/\(pages.count) pages.")
+            if !failed.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = self.status.stringValue
+                alert.informativeText = L.text("儲存失敗的分頁仍保留在編輯器中。頁碼 ", "Failed pages remain open. Page numbers ") + failed.joined(separator: ", ")
+                alert.beginSheetModal(for: self.window)
+            }
+        }
     }
 
     @objc private func joinDocuments(_ sender: NSMenuItem) {
         guard !busy, !panelOpen, documents.count >= 2 else { return }
         do {
-            let total = documents.reduce(0) { $0 + $1.image.width * $1.image.height }
-            guard total <= 48_000_000 else { throw ImageError.rendering }
-            let image = try Stitch.combine(documents.map { try $0.flattened() }, horizontal: sender.tag == 1)
-            screenshot = RedactionImage(image)
-            selectDocument(active)
-        } catch { showEditor(); status.stringValue = L.imageLimit }
+            let horizontal = sender.tag == 1
+            let widths = documents.map { $0.image.width }
+            let heights = documents.map { $0.image.height }
+            if horizontal {
+                try ImageInput.checkSize(width: widths.reduce(0,+), height: heights.max()!)
+            } else if heights.reduce(0,+) > Stitch.capturePixels / widths.max()! {
+                status.stringValue = L.text("垂直拼接超過 9,600 萬像素，請減少圖片數量。", "Vertical join exceeds 96 MP. Use fewer images.")
+                return
+            }
+            guard let document = screenshot else { return }
+            let copies = documents.map { $0.snapshot() }
+            performJob(for: document, failure: L.editError, work: {
+                var inputs = try copies.map { try $0.flattened() }
+                return horizontal ? [try Stitch.combine(inputs, horizontal: true)] : try Stitch.verticalPages(&inputs)
+            }) { self.openPages($0, capture: false) }
+        } catch ImageInput.Failure.tooLarge { status.stringValue = L.imageLimit }
+        catch { status.stringValue = L.editError }
     }
 
     @objc private func stopRecording() { recording?.finish() }
@@ -1157,10 +1438,8 @@ extension AppController {
                 guard let self else { return }
                 self.recording = nil
                 self.showEditor()
-                if let image {
-                    self.screenshot = RedactionImage(image, isCapture: true)
-                    self.selectDocument(self.active)
-                    self.status.stringValue = L.text("請檢查接縫和遺漏內容。", "Check seams and missing content.")
+                if let pages = image {
+                    self.openPages(pages, capture: true, message: error)
                 } else if let url {
                     self.prompting = true
                     defer { self.prompting = false }

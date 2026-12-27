@@ -74,6 +74,8 @@ final class ImageCanvas: NSView {
     private var moving: Annotation?
     var onSelection: ((CGRect) -> Void)?
     private var anchor: CGPoint?
+    var magnification = 4
+    private var pointer = CGPoint.zero
     private var selection: CGRect?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -114,6 +116,7 @@ final class ImageCanvas: NSView {
             let outline = NSBezierPath(rect: selection)
             outline.lineWidth = 1.5
             outline.stroke()
+            drawLoupe(at: pointer, image: image, rect: selection)
         }
     }
 
@@ -238,6 +241,7 @@ final class ImageCanvas: NSView {
         let frame = imageRect
         let end = CGPoint(x: min(max(point.x, frame.minX), frame.maxX),
                           y: min(max(point.y, frame.minY), frame.maxY))
+        pointer = end
         selection = CGRect(x: min(anchor.x, end.x), y: min(anchor.y, end.y),
                            width: abs(anchor.x - end.x), height: abs(anchor.y - end.y))
         needsDisplay = true
@@ -249,5 +253,48 @@ final class ImageCanvas: NSView {
         anchor = nil
         selection = nil
         needsDisplay = true
+    }
+}
+
+extension ImageCanvas {
+    private func drawLoupe(at point: CGPoint, image: CGImage, rect: CGRect) {
+        let pixels = CanvasGeometry.pixels(for: rect, frame: imageRect,
+            image: CGSize(width: image.width, height: image.height))
+        SelectionLoupe.draw(at: point, pixels: pixels, visible: visibleRect, magnification: magnification) { ctx in
+            NSImage(cgImage: image, size: .zero).draw(in: imageRect, from: .zero, operation: .sourceOver,
+                fraction: 1, respectFlipped: true, hints: nil)
+            drawMarks(in: ctx, image: image)
+        }
+    }
+}
+
+@MainActor enum SelectionLoupe {
+    static func draw(at point: CGPoint, pixels: CGRect, visible: CGRect, magnification: Int,
+                     render: (CGContext) -> Void) {
+        let text = "\(Int(pixels.width)) × \(Int(pixels.height)) px" as NSString
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let size = text.size(withAttributes: [.font: font])
+        let height: CGFloat = magnification == 0 ? 26 : 124
+        let width = max(132, size.width + 20)
+        let x = point.x + width + 20 > visible.maxX ? point.x - width - 16 : point.x + 16
+        let y = point.y + height + 20 > visible.maxY ? point.y - height - 16 : point.y + 16
+        let box = CGRect(x: max(x, visible.minX), y: max(y, visible.minY), width: width, height: height)
+        NSColor.black.withAlphaComponent(0.88).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
+        text.draw(at: CGPoint(x: box.midX-size.width/2, y: box.maxY-21),
+                  withAttributes: [.font: font, .foregroundColor: NSColor.white])
+        guard magnification > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let lens = CGRect(x: box.minX+4, y: box.minY+4, width: width-8, height: 94)
+        ctx.saveGState()
+        ctx.clip(to: lens)
+        ctx.translateBy(x: lens.midX, y: lens.midY)
+        ctx.scaleBy(x: CGFloat(magnification), y: CGFloat(magnification))
+        ctx.translateBy(x: -point.x, y: -point.y)
+        ctx.interpolationQuality = .none
+        render(ctx)
+        ctx.restoreGState()
+        NSColor.systemRed.setFill()
+        CGRect(x: lens.midX-9, y: lens.midY, width: 19, height: 1).fill()
+        CGRect(x: lens.midX, y: lens.midY-9, width: 1, height: 19).fill()
     }
 }

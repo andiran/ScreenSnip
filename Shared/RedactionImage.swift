@@ -1,3 +1,4 @@
+import Dispatch
 import CoreGraphics
 import Foundation
 import Accelerate
@@ -21,7 +22,7 @@ final class RedactionImage {
     }
 
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private var history: [(edit: Edit, bytes: Int, marks: [Annotation])] = []
+    private var history: [(edit: Edit, bytes: Int, marks: [Annotation], time: UInt64)] = []
     // Replay deterministic operations. Redo never retains another pixel buffer.
     private enum Command {
         case patch(Effect, MaskColor, CGRect)
@@ -62,16 +63,58 @@ final class RedactionImage {
         annotations = updated
     }
 
+    var oldestUndo: UInt64 { history.first?.time ?? .max }
+    func evictUndo() -> Int {
+        guard !history.isEmpty else { return 0 }
+        let bytes = history.removeFirst().bytes
+        historyBytes -= bytes
+        return bytes
+    }
+
     var canUndo: Bool { !history.isEmpty }
 
+    struct Page {
+        let group: UUID
+        let number: Int
+        let count: Int
+        let prefix: String
+    }
+    let page: Page?
     let isCapture: Bool
     private(set) weak var originalCapture: CGImage?
 
-    init(_ image: CGImage, isCapture: Bool = false, byteLimit: Int = 128 * 1024 * 1024) {
+    init(_ image: CGImage, isCapture: Bool = false, byteLimit: Int = 128 * 1024 * 1024, page: Page? = nil) {
+        self.page = page
         self.byteLimit = max(0, byteLimit)
         self.isCapture = isCapture
         if isCapture { originalCapture = image }
         self.image = image
+    }
+
+    // Workers own their snapshot exclusively. Pixel buffers are immutable and
+    // annotations are value types. Existing undo buffers stay on the main thread.
+    func snapshot() -> RedactionImage {
+        let copy = RedactionImage(image, byteLimit: byteLimit, page: page)
+        copy.annotations = annotations
+        return copy
+    }
+
+    // Adopt one completed edit, retaining the previous undo chain if it fits.
+    func acceptEdit(_ result: RedactionImage) {
+        future.removeAll()
+        isExported = false
+        if let entry = result.history.last {
+            while !history.isEmpty && (history.count >= 30 || historyBytes > byteLimit - entry.bytes) {
+                _ = evictUndo()
+            }
+            history.append(entry)
+            historyBytes += entry.bytes
+        } else {
+            history.removeAll()
+            historyBytes = 0
+        }
+        image = result.image
+        annotations = result.annotations
     }
 
     private func remember(_ edit: Edit, pixels: CGImage? = nil) {
@@ -83,19 +126,68 @@ final class RedactionImage {
             historyBytes -= history.removeFirst().bytes
         }
         guard bytes <= byteLimit else { return }
-        history.append((edit, bytes, annotations))
+        history.append((edit, bytes, annotations, DispatchTime.now().uptimeNanoseconds))
         historyBytes += bytes
     }
 
     func apply(_ effect: Effect, inside area: CGRect, color: MaskColor = .black) throws {
+        let extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard extent.contains(area), !area.isEmpty, let original = image.cropping(to: area)
+            else { throw ImageError.rendering }
+        // Keep only the selected pixels for undo. Never retain a crop backed by the whole page.
+        var previous: CGImage?
+        if original.width * original.height * 4 <= byteLimit {
+            let undo = try Self.bitmap(width: original.width, height: original.height)
+            undo.setBlendMode(.copy)
+            undo.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
+            guard let copy = undo.makeImage() else { throw ImageError.rendering }
+            previous = copy
+        }
+        let output = try Self.bitmap(width: image.width, height: image.height)
+        output.setBlendMode(.copy)
+        output.interpolationQuality = .none
+        output.draw(image, in: extent)
+        let base = CGFloat(image.height) - area.maxY
+        if effect == .solid {
+            output.setFillColor(color.ink.color)
+            output.fill(CGRect(x: area.minX, y: base, width: area.width, height: area.height))
+        } else {
+            // Align mosaic blocks. A 53-pixel blur needs 26 extra rows on both sides.
+            let rows = max(24, (1_048_576 / original.width / 24) * 24)
+            let halo = effect == .blur ? 26 : 0
+            for y in stride(from: 0, to: original.height, by: rows) {
+                let end = min(original.height, y + rows)
+                let top = max(0, y - halo), bottom = min(original.height, end + halo)
+                let band = CGRect(x: area.minX, y: area.minY + CGFloat(top),
+                                  width: area.width, height: CGFloat(bottom - top))
+                let patch = try filtered(effect, inside: band)
+                let core = CGRect(x: 0, y: y - top, width: original.width, height: end - y)
+                guard let cropped = patch.cropping(to: core) else { throw ImageError.rendering }
+                output.draw(cropped, in: CGRect(x: area.minX, y: base + CGFloat(original.height - end),
+                                                width: area.width, height: CGFloat(end - y)))
+            }
+        }
+        guard let result = output.makeImage() else { throw ImageError.rendering }
+        image = result
+        if let previous {
+            remember(.patch(effect, color, area, previous), pixels: previous)
+        } else {
+            history.removeAll()
+            future.removeAll()
+            historyBytes = 0
+            isExported = false
+        }
+        for index in annotations.indices { annotations[index].exclude(area) }
+        annotations.removeAll { area.contains($0.bounds) }
+    }
+
+    private func filtered(_ effect: Effect, inside area: CGRect) throws -> CGImage {
         guard let original = image.cropping(to: area) else { throw ImageError.rendering }
         let source = try Self.bitmap(width: original.width, height: original.height)
         source.setBlendMode(.copy)
         source.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
-
-        guard let previous = source.makeImage() else { throw ImageError.rendering }
         // Apply effects to visible pixels, including overlapping text and drawings.
-        if effect != .solid && !annotations.isEmpty {
+        if !annotations.isEmpty {
             drawAnnotations(in: source, offset: area.origin)
         }
         let destination = try Self.bitmap(width: source.width, height: source.height)
@@ -109,19 +201,10 @@ final class RedactionImage {
                 &input, &output, nil, 0, 0, 53, 53, nil, vImage_Flags(kvImageEdgeExtend)
             )
             guard result == kvImageNoError else { throw ImageError.rendering }
-        case .solid:
-            destination.setBlendMode(.copy)
-            destination.setFillColor(color.ink.color)
-            destination.fill(CGRect(x: 0, y: 0, width: destination.width, height: destination.height))
+        case .solid: throw ImageError.rendering
         }
-
-        guard let patch = destination.makeImage() else {
-            throw ImageError.rendering
-        }
-        try replace(area, with: patch)
-        remember(.patch(effect, color, area, previous), pixels: previous)
-        for index in annotations.indices { annotations[index].exclude(area) }
-        annotations.removeAll { area.contains($0.bounds) }
+        guard let patch = destination.makeImage() else { throw ImageError.rendering }
+        return patch
     }
 
     func redact(_ regions: [CGRect], color: MaskColor = .black) throws {
@@ -259,6 +342,17 @@ final class RedactionImage {
         context.scaleBy(x: 1, y: -1)
         for mark in annotations { mark.draw(in: context) }
         context.restoreGState()
+    }
+
+    // Crop the final composited result, so filters keep their original pixel scale.
+    func previewDetail(around selection: CGRect?) throws -> CGImage {
+        let output = try flattened()
+        guard let selection else { return output }
+        let bounds = CGRect(x: 0, y: 0, width: output.width, height: output.height)
+        guard bounds.contains(selection), !selection.isEmpty,
+              let detail = output.cropping(to: selection.insetBy(dx: -48, dy: -48).intersection(bounds))
+            else { throw ImageError.rendering }
+        return detail
     }
 
     func flattened() throws -> CGImage {
