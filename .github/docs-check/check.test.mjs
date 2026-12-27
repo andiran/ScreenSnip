@@ -32,3 +32,25 @@ for (const [name,file,from,to,expected] of [
     assert.match((await check(files,offline)).join('\n'),expected)
   })
 }
+
+for (const [name, body, expected] of [
+  ['heading jump', '### Jump', /MD001/],
+  ['second title', '# Again', /MD025/],
+  ['empty heading', '## ', /empty heading/],
+  ['open fence', '```js\nconst x = 1', /unclosed code fence/],
+  ['short closing fence', '~~~~\ntext\n~~~', /unclosed code fence/],
+  ['short row', '| A | B |\n|---|---|\n| one |', /column count/],
+  ['long row', 'A | B\n---|---\na | b | c', /column count/],
+  ['unexpected HTML', '<script>test</script>', /MD033/],
+  ['valid fenced example', '```md\n#Example\n<script>\n````', null],
+  ['escaped pipe', '| A | B |\n|---|---|\n| one\\|two | three |', null],
+  ['math as text', 'Inline $a + b$ and display math.\n\n$$\nx^2\n$$', null]
+]) {
+  test(name, async () => {
+    const files = new Map(base)
+    files.set('docs/sample.md', '# Sample\n\n' + body + '\n')
+    const errors = await check(files, offline)
+    if (expected) assert.match(errors.join('\n'), expected)
+    else assert.deepEqual(errors, [])
+  })
+}
