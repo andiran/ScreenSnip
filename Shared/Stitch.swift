@@ -2,6 +2,44 @@ import CoreGraphics
 import Foundation
 
 enum Stitch {
+    // Keep single-image output when possible. For taller results, detach each
+    // page before dropping its input strips so no combined giant bitmap exists.
+    static let capturePixels = 96_000_000
+
+    static func verticalPages(_ strips: inout [CGImage]) throws -> [CGImage] {
+        guard let width = strips.map(\.width).max(), width <= 32_768 else { throw ImageInput.Failure.tooLarge }
+        let height = strips.reduce(0) { $0 + $1.height }
+        guard height <= capturePixels / width else { throw ImageInput.Failure.tooLarge }
+        if height <= min(32_768, 48_000_000 / width) {
+            let image = try combine(strips)
+            strips.removeAll()
+            return [image]
+        }
+        let limit = min(16_384, 24_000_000 / width)
+        var result: [CGImage] = []
+        var offset = 0
+        strips.reverse()
+        for top in stride(from: 0, to: height, by: limit) {
+            let rows = min(limit, height - top)
+            guard let ctx = CGContext(data: nil, width: width, height: rows, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ImageError.rendering }
+            var remaining = rows
+            while remaining > 0, let strip = strips.last {
+                let n = min(remaining, strip.height - offset)
+                guard let part = strip.cropping(to: CGRect(x: 0, y: offset, width: strip.width, height: n))
+                    else { throw ImageError.rendering }
+                remaining -= n
+                ctx.draw(part, in: CGRect(x: 0, y: remaining, width: part.width, height: n))
+                offset += n
+                if offset == strip.height { strips.removeLast(); offset = 0 }
+            }
+            guard remaining == 0, let page = ctx.makeImage() else { throw ImageError.rendering }
+            result.append(page)
+        }
+        return result
+    }
+
     static func combine(_ images: [CGImage], horizontal: Bool = false) throws -> CGImage {
         guard !images.isEmpty else { throw ImageError.rendering }
         let width = horizontal ? images.reduce(0) { $0 + $1.width } : images.map(\.width).max()!
@@ -26,6 +64,10 @@ struct ScrollSequence {
     private var previous: [UInt8] = []
     private let samples = 64
     private var total = 0
+
+    mutating func finish() throws -> [CGImage] {
+        try Stitch.verticalPages(&strips)
+    }
 
     mutating func append(_ image: CGImage) throws {
         let h = image.height
@@ -62,7 +104,8 @@ struct ScrollSequence {
             }
         }
         guard added > 0 else { return }
-        try ImageInput.checkSize(width: image.width, height: total + added)
+        guard total + added <= min(131_072, Stitch.capturePixels / image.width)
+            else { throw ImageInput.Failure.tooLarge }
         guard let strip = image.cropping(to: CGRect(x: 0, y: h - added, width: image.width, height: added)) else { throw ImageError.rendering }
         // Detach the strip so a small contribution doesn't retain the entire captured frame.
         strips.append(try Stitch.combine([strip]))

@@ -83,5 +83,276 @@ extension AppController {
         try confirmAndCopy(pending, to: board)
         precondition(!window.isVisible && documents.isEmpty && canvas.image == nil)
         print("PASS: cancel preserves clipboard and editor, Return copies only and retains edits, copy and delete hides editor, clears only current image and preserves background edits")
+
+        let suite = UUID().uuidString
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        preferences = EditorPreferences(copy: .keep, save: .keep, preview: false, magnification: 8)
+        preferences.store(settings)
+        let loaded = EditorPreferences.load(settings)
+        precondition(loaded.copy == .keep && loaded.save == .keep && !loaded.preview && loaded.magnification == 8)
+        let first = RedactionImage(image)
+        screenshot = first
+        restoreView(DocumentViewState(tool: .blur, scale: .manual(3)), reveal: true)
+        let rect = CGRect(x: 2, y: 2, width: 10, height: 10)
+        for effect in EditorTool.effects {
+            let preview = try EditPreview(first, area: rect, tool: effect, mask: mask)
+            precondition(preview.region == rect && !first.canUndo)
+            if effect == .crop {
+                respond(.alertSecondButtonReturn)
+                precondition(preview.run() == nil && !first.canUndo)
+            }
+        }
+        print("PASS: editor preferences and non-destructive effect previews")
+        try first.apply(.solid, inside: rect)
+        let second = RedactionImage(image, isCapture: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        precondition(!saveCapture(second, to: folder.appendingPathComponent("missing.png")))
+        precondition(screenshot === second && window.isVisible && documents.count == 2)
+        try second.apply(.solid, inside: rect)
+        selectDocument(0)
+        guard case .manual(3) = scaleMode, tool == .blur else { preconditionFailure("Lost document state") }
+        precondition(workspace.trimUndo(limit: second.historyBytes) == 1)
+        precondition(!first.canUndo && second.canUndo && screenshot === first)
+        print("PASS: failed quick save recovery, independent tools and zoom, oldest undo evicted first")
+        try confirmAndCopy(first, to: board)
+        precondition(screenshot === first && window.isVisible)
+        let url = folder.appendingPathExtension("png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        finishSave(first, to: url)
+        precondition(screenshot === first && FileManager.default.fileExists(atPath: url.path))
+        preferences.save = .hide
+        finishSave(first, to: url)
+        precondition(!window.isVisible && screenshot === second && second.canUndo)
+        preferences.copy = .discard
+        try confirmAndCopy(second, to: board)
+        precondition(documents.isEmpty)
+        print("PASS: copy and save preferences preserve background documents")
+
+        let images = (0..<5).map { _ in RedactionImage(image) }
+        for doc in images { screenshot = doc }
+        restoreView(DocumentViewState(), reveal: true)
+        strip.select?(0, [])
+        strip.select?(2, .command)
+        precondition(workspace.selected == IndexSet([0, 2]) && screenshot === images[2])
+        strip.select?(2, .command)
+        precondition(workspace.selected == IndexSet(integer: 0) && screenshot === images[0])
+        strip.select?(2, .shift)
+        strip.select?(4, [.command, .shift])
+        precondition(workspace.selected == IndexSet(integersIn: 0...4))
+        strip.select?(2, .shift)
+        let menu = thumbnailMenu(1)!
+        precondition(menu.items.first?.action == #selector(copyImage) && menu.items[1].action == #selector(save))
+        precondition(menu.items.last?.action == #selector(deleteSelected) && screenshot === images[1])
+        precondition(workspace.selected == IndexSet(integersIn: 0...2))
+        print("PASS: thumbnail selection toggles, anchored ranges and context menu targeting")
+        respond(.abort)
+        deleteSelected()
+        precondition(documents.count == 5 && workspace.selected.count == 3 && screenshot === images[1])
+        respond(.alertSecondButtonReturn)
+        deleteSelected()
+        precondition(documents.count == 2 && screenshot === images[3] && workspace.selected.count == 1)
+        print("PASS: cancelling batch removal keeps every document, confirmation selects next survivor")
+        respond(.alertSecondButtonReturn)
+        strip.close?(1)
+        precondition(documents.count == 2 && screenshot === images[3])
+        respond(.alertThirdButtonReturn)
+        strip.close?(1)
+        precondition(documents.count == 1 && screenshot === images[3])
+        screenshot = RedactionImage(image)
+        screenshot?.markExported()
+        restoreView(DocumentViewState(), reveal: true)
+        configureMenus()
+        let file = NSApp.mainMenu!.items.first { $0.submenu?.title == L.file }!.submenu!
+        let shortcut = file.items.first { $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == .command }
+        precondition(shortcut?.action == #selector(closeActive))
+        strip.select?(0, .command)
+        strip.select?(1, [.shift])
+        precondition(workspace.selected.count == 2)
+        closeActive()
+        precondition(documents.count == 1 && screenshot === images[3])
+        images[3].markExported()
+        closeActive()
+        precondition(documents.isEmpty && !window.isVisible)
+        print("PASS: targeted thumbnail close, Command-W closes only current, previous fallback and last close")
+    }
+}
+
+// Opt in to the full 96 MP workload. Simulate dispatch events only in this process.
+extension AppController {
+    func checkPressure(_ seed: CGImage) throws {
+        configureWindow()
+        var strips: [CGImage] = []
+        for _ in 0..<24 {
+            guard let ctx = CGContext(data: nil, width: 2000, height: 2000, bitsPerComponent: 8,
+                                      bytesPerRow: 8000, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw ImageError.rendering }
+            ctx.draw(seed, in: CGRect(x: 0, y: 0, width: 2000, height: 2000))
+            strips.append(ctx.makeImage()!)
+        }
+        let pages = try Stitch.verticalPages(&strips)
+        precondition(strips.isEmpty && pages.count == 4 && pages.allSatisfy { $0.height == 12000 })
+        openPages(pages, capture: true)
+        let ids = documents.map(ObjectIdentifier.init)
+        precondition(documents.count == 4 && active == 0)
+        let band = CGRect(x: 0, y: 0, width: 2000, height: 4000)
+        let mib = 1024 * 1024
+        func bytes() -> Int { documents.reduce(0) { $0 + $1.historyBytes } }
+        for i in documents.indices {
+            selectDocument(i)
+            for effect in [Effect.blur, .solid, .mosaic] {
+                try documents[i].apply(effect, inside: band)
+                updateControls()
+                precondition(bytes() <= 256 * mib)
+            }
+        }
+        let before = bytes()
+        precondition(before > 224 * mib && before <= 256 * mib)
+        history.enable(true)
+        history.record(seed)
+        handlePressure(.warning)
+        precondition(history.images.isEmpty && bytes() <= 32 * mib)
+        handlePressure(.critical)
+        try documents[3].apply(.solid, inside: band)
+        updateControls()
+        let during = bytes()
+        precondition(during > 0 && during <= 32 * mib && documents[3].canUndo)
+        handlePressure(.normal)
+        try documents[3].apply(.solid, inside: band)
+        updateControls()
+        precondition(bytes() > 32 * mib && ids == documents.map(ObjectIdentifier.init) && active == 3)
+        print("PASS: 96 MP, four pages, 14 edits, undo bytes before/during/after simulated pressure", before, during, bytes())
+        clearDocument()
+        window.orderOut(nil)
+    }
+}
+
+extension AppController {
+    func checkRelease223(_ seed: CGImage) throws {
+        configureWindow()
+        func waitUntil(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(15)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            precondition(done())
+        }
+        func answer(_ code: NSApplication.ModalResponse) {
+            let timer = Timer(timeInterval: 0.25, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.stopModal(withCode: code) }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+        }
+        history.enable(true)
+        let originals = try (0..<4).map { _ in try Stitch.combine([seed]) }
+        for image in originals {
+            history.record(image)
+            screenshot = RedactionImage(image, isCapture: true)
+        }
+        restoreView(DocumentViewState(), reveal: true)
+        answer(.alertThirdButtonReturn)
+        closeActive()
+        precondition(history.images.count == 4 && documents.count == 3)
+        answer(.alertFirstButtonReturn)
+        deleteSelected()
+        precondition(history.images.count == 4 && documents.count == 3)
+        answer(.alertSecondButtonReturn)
+        deleteSelected()
+        precondition(history.images.count == 3 && documents.count == 2)
+        selectDocument(0, modifiers: .command)
+        answer(.alertSecondButtonReturn)
+        deleteSelected()
+        precondition(documents.isEmpty && history.images.count == 1 && history.images[0] === originals[3])
+        print("PASS: close and cancel retain originals, individual and batch delete forget only matching history")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        openPages([seed,seed], capture: true)
+        let other = documents[0]
+        openPages([seed,seed,seed], capture: true)
+        let page = screenshot!
+        let name = PageExport.name(page.page!)
+        let first = folder.appendingPathComponent(name)
+        let sentinel = Data("original".utf8)
+        try sentinel.write(to: first)
+        saveGroup(page, to: folder)
+        saveGroup(page, to: folder)
+        selectDocument(0)
+        precondition(processing && screenshot === page)
+        waitUntil { !self.processing }
+        let contents = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let original = try Data(contentsOf: first)
+        precondition(original == sentinel && contents.count == 4 && name.hasSuffix("_01.png"))
+        precondition(!other.isExported && documents.suffix(3).allSatisfy { $0.isExported })
+        for file in contents where file != name {
+            let reopened = try ImageInput.file(folder.appendingPathComponent(file)).decode()
+            precondition(pixels(reopened) == pixels(seed))
+        }
+        let failed = PageExport.batch([page.snapshot(), RedactionImage(seed)], in: folder)
+        guard case .success = failed[0], case .failure = failed[1] else { preconditionFailure("Partial export") }
+        print("PASS: group boundaries, unique names, duplicate request blocked, PNG readback and partial failure")
+
+        let large = try Stitch.combine(Array(repeating: seed, count: 150))
+        let bottom = CGRect(x: 1, y: 15000, width: 100, height: 200)
+        let edgeDialog = try EditPreview(RedactionImage(large), area: bottom, tool: .solid, mask: .black)
+        precondition(edgeDialog.region == bottom)
+        let box = CGRect(x: 0, y: 120, width: seed.width, height: 15000)
+        for effect in EditorTool.effects {
+            let doc = RedactionImage(large)
+            let reference = doc.snapshot()
+            try effect.apply(to: reference, inside: box, color: .black)
+            let dialog = try EditPreview(doc, area: box, tool: effect, mask: .black)
+            let deadline = Date().addingTimeInterval(15)
+            let ready = Timer(timeInterval: 0.05, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if dialog.prepared != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                    else if Date() > deadline { NSApp.abortModal() }
+                }
+            }
+            RunLoop.main.add(ready, forMode: .modalPanel)
+            let response = dialog.run()
+            ready.invalidate()
+            guard let (prepared, _) = response else { preconditionFailure("Preview did not finish for \(effect)") }
+            precondition(!doc.canUndo)
+            doc.acceptEdit(prepared)
+            let expected = try reference.pngData(), actual = try doc.pngData()
+            precondition(actual == expected && doc.image === prepared.image)
+            try doc.undo()
+            precondition(doc.image.height == large.height)
+            try doc.redo()
+            let redone = try doc.pngData()
+            precondition(redone == expected)
+        }
+        print("PASS: full-resolution modal preview, approved PNG and redo match for four tools on 15,450 rows")
+        screenshot = RedactionImage(large)
+        restoreView(DocumentViewState(tool: .blur), reveal: true)
+        preferences.preview = false
+        applyEffect(box)
+        applyEffect(box)
+        precondition(processing)
+        waitUntil { !self.processing }
+        let edited = screenshot!
+        try edited.undo()
+        precondition(!edited.canUndo)
+        preferences.save = .keep
+        let output = folder.appendingPathComponent("saved.png")
+        finishSave(edited, to: output)
+        waitUntil { !self.processing }
+        let decoded = try ImageInput.file(output).decode()
+        precondition(edited.isExported && decoded.height == large.height)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        preferences.copy = .keep
+        try confirmAndCopy(edited, to: board)
+        waitUntil { !self.processing }
+        let fileData = try Data(contentsOf: output)
+        precondition(board.data(forType: .png) == fileData)
+        let recovered = RedactionImage(large, isCapture: true)
+        processCapture(recovered, destination: folder.appendingPathComponent("missing/fail.png"), restoreEditor: false)
+        waitUntil { !self.processing }
+        precondition(screenshot === recovered && documents.contains { $0 === edited })
+        clearDocument()
+        window.orderOut(nil)
+        print("PASS: background editing, duplicate edit prevention, large PNG save and private copy")
     }
 }

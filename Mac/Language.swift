@@ -53,7 +53,7 @@ enum L {
     static var discard: String { text("捨棄並", "Discard and ") }
     static var quit: String { text("結束", "Quit") }
     static var close: String { text("關閉", "Close") }
-    static var title: String { text("截圖遮蔽 2.1.5", "ScreenSnip 2.1.5") }
+    static var title: String { text("截圖遮蔽 2.2.3", "ScreenSnip 2.2.3") }
     static var tools: String { text("編輯工具", "Editing tools") }
     static var widthHint: String { text("將圖片放大到視窗寬度，可上下捲動", "Fit the image to the window width and scroll vertically") }
     static var smaller: String { text("縮小", "Zoom Out") }

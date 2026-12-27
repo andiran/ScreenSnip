@@ -69,3 +69,53 @@ func syntheticSample(_ frame: Int) -> CMSampleBuffer {
     precondition(finished)
     print("PASS: synthetic six-frame GIF and silent H.264 MP4 tracks and duration")
 }
+
+func checkLongPages(_ source: CGImage) throws {
+    var strips = Array(repeating: source, count: 325)
+    let pages = try Stitch.verticalPages(&strips)
+    precondition(strips.isEmpty && pages.map(\.height) == [16384, 16384, 707])
+    func row(_ image: CGImage, _ y: Int) -> Data {
+        pixels(image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: 1))!)
+    }
+    var offset = 0
+    for page in pages {
+        for y in [0, 1, page.height-2, page.height-1] {
+            precondition(row(page, y) == row(source, (offset+y) % source.height))
+        }
+        offset += page.height
+    }
+    print("PASS: 33,475-row capture split without loss or duplicate seam rows")
+    let doc = RedactionImage(pages[1])
+    let rect = CGRect(x: 12, y: 16320, width: 110, height: 64)
+    for effect in [Effect.mosaic, .solid, .blur] {
+        let candidate = doc.snapshot()
+        try candidate.apply(effect, inside: rect)
+        let local = try candidate.previewDetail(around: rect)
+        precondition(local.height == 112 && local.width == source.width && !doc.canUndo)
+        doc.acceptEdit(candidate)
+        precondition(row(local, 111) == row(doc.image, 16383))
+        precondition(row(doc.image, 16383) != row(pages[1], 16383))
+        precondition(row(doc.image, 16319) == row(pages[1], 16319))
+        try doc.undo()
+        precondition(row(doc.image, 16383) == row(pages[1], 16383))
+        try doc.redo()
+        try doc.undo()
+    }
+    print("PASS: local preview, all three redactions, undo and redo at bottom edge")
+    let seam = (1_048_576 / source.width / 24) * 24
+    for effect in [Effect.blur, .mosaic] {
+        let reference = RedactionImage(pages[1])
+        try reference.apply(effect, inside: CGRect(x: 0, y: seam-96, width: source.width, height: 192))
+        try doc.apply(effect, inside: CGRect(x: 0, y: 0, width: source.width, height: 16384))
+        for y in (seam-2)...(seam+2) {
+            precondition(row(doc.image, y) == row(reference.image, y))
+        }
+        try doc.undo()
+    }
+    var tooMany = Array(repeating: pages[0], count: 44)
+    do {
+        _ = try Stitch.verticalPages(&tooMany)
+        preconditionFailure("Over-budget input accepted")
+    } catch ImageInput.Failure.tooLarge {}
+    print("PASS: tiled blur and mosaic match reference at boundary, excessive joins refused")
+}

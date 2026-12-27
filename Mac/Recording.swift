@@ -67,7 +67,7 @@ final class FrameEncoder {
         }
     }
 
-    func finish(duration: Double? = nil) async throws -> CGImage? {
+    func finish(duration: Double? = nil) async throws -> [CGImage]? {
         guard count > 0 else { throw ImageError.encoding }
         if let writer {
             if let duration, let start { writer.endSession(atSourceTime: start + CMTime(seconds: duration, preferredTimescale: 600)) }
@@ -84,7 +84,7 @@ final class FrameEncoder {
                 CGImageDestinationAddImage(destination, frame.0, props as CFDictionary)
             }
             guard CGImageDestinationFinalize(destination) else { throw ImageError.encoding }
-        } else { return try Stitch.combine(sequence.strips) }
+        } else { return try sequence.finish() }
         return nil
     }
     func cancel() { if writer?.status == .writing { writer?.cancelWriting() } }
@@ -98,11 +98,11 @@ final class FrameEncoder {
     private var started = Date()
     private let label = NSTextField(labelWithString: "")
     private var panel: NSPanel?
-    private let done: (CGImage?, URL?, String?) -> Void
+    private let done: ([CGImage]?, URL?, String?) -> Void
     let mode: RecordMode
     private let url: URL
 
-    init(mode: RecordMode, done: @escaping (CGImage?, URL?, String?) -> Void) {
+    init(mode: RecordMode, done: @escaping ([CGImage]?, URL?, String?) -> Void) {
         self.mode = mode
         self.done = done
         url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + (mode == .movie ? ".mp4" : ".gif"))
@@ -168,7 +168,9 @@ final class FrameEncoder {
         guard !stopping, let encoder, let frames = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]], let info = frames.first,
               info[SCStreamFrameInfo.status] as? Int == SCFrameStatus.complete.rawValue else { return }
         do { try encoder.append(sample); if encoder.full { finish() } }
-        catch ImageInput.Failure.tooLarge { finish() }
+        catch ImageInput.Failure.tooLarge {
+            end(cancelled: false, message: L.text("達到長截圖容量上限，僅保留已擷取的部分。", "Capture limit reached. Only previously captured rows were kept."))
+        }
         catch { end(cancelled: true, message: L.captureError) }
     }
 
@@ -190,7 +192,7 @@ final class FrameEncoder {
             guard !cancelled, let encoder else { encoder?.cancel(); done(nil, nil, message); return }
             do {
                 let image = try await encoder.finish(duration: duration)
-                done(image, image == nil ? url : nil, nil)
+                done(image, image == nil ? url : nil, message)
             } catch { encoder.cancel(); done(nil, nil, L.captureError) }
         }
     }

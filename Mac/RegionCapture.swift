@@ -8,6 +8,10 @@ private final class RegionPanel: NSPanel {
 
 private final class RegionView: NSView {
     var onFinish: ((CGRect?) -> Void)?
+    private let zoom = EditorPreferences.load().magnification
+    private var pointer = CGPoint.zero
+    private var sample: CGImage?
+    private var capture: SingleFrameCapture?
     private var start: CGPoint?
     private var selection: CGRect?
     override var isFlipped: Bool { true }
@@ -26,33 +30,68 @@ private final class RegionView: NSView {
             selection.fill(using: .copy)
             NSColor.white.setStroke()
             NSBezierPath(rect: selection).stroke()
+            let scale = window?.backingScaleFactor ?? 1
+            let pixels = selection.applying(CGAffineTransform(scaleX: scale, y: scale))
+            SelectionLoupe.draw(at: pointer, pixels: pixels, visible: bounds,
+                                magnification: sample == nil ? 0 : zoom) { _ in
+                guard let sample else { return }
+                NSImage(cgImage: sample, size: .zero).draw(in: bounds, from: .zero, operation: .sourceOver,
+                    fraction: 1, respectFlipped: true, hints: nil)
+            }
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         start = convert(event.locationInWindow, from: nil)
+        // Keep a single transient frame for the loupe, separate from the final capture.
+        guard zoom > 0, let screen = window?.screen, let id = screen.displayID else { return }
+        Task { [weak self] in
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                  let self, window?.isVisible == true, start != nil,
+                  let display = content.displays.first(where: { $0.displayID == id }) else { return }
+            let own = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
+            let config = SCStreamConfiguration()
+            config.width = Int(bounds.width * screen.backingScaleFactor)
+            config.height = Int(bounds.height * screen.backingScaleFactor)
+            config.showsCursor = false
+            config.capturesAudio = false
+            config.pixelFormat = kCVPixelFormatType_32BGRA
+            capture = SingleFrameCapture { [weak self] image in
+                self?.sample = image
+                self?.needsDisplay = true
+            }
+            capture?.begin(filter: SCContentFilter(display: display, excludingWindows: own), configuration: config)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
         let end = convert(event.locationInWindow, from: nil)
+        pointer = end
         selection = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                            width: abs(end.x - start.x), height: abs(end.y - start.y))
             .integral.intersection(bounds)
         needsDisplay = true
     }
 
+    private func finish(_ rect: CGRect?) {
+        start = nil
+        capture?.cancel()
+        sample = nil
+        onFinish?(rect)
+    }
+
     override func mouseUp(with event: NSEvent) {
         mouseDragged(with: event)
         guard let selection, selection.width >= 2, selection.height >= 2 else {
-            onFinish?(nil)
+            finish(nil)
             return
         }
-        onFinish?(selection)
+        finish(selection)
     }
 
-    override func cancelOperation(_ sender: Any?) { onFinish?(nil) }
-    override func rightMouseDown(with event: NSEvent) { onFinish?(nil) }
+    override func cancelOperation(_ sender: Any?) { finish(nil) }
+    override func rightMouseDown(with event: NSEvent) { finish(nil) }
 }
 
 @MainActor
@@ -307,6 +346,8 @@ private final class SingleFrameCapture: NSObject, SCStreamOutput, SCStreamDelega
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         DispatchQueue.main.async { [weak self] in self?.finish(nil) }
     }
+
+    func cancel() { finish(nil) }
 
     private func finish(_ image: CGImage?) {
         guard let callback = completion else { return }
