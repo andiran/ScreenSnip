@@ -62,6 +62,11 @@ import UniformTypeIdentifiers
     private var regionCapture: RegionCapture?
     private var importing = false
     private var scanning = false
+    private let scanIndicator = NSProgressIndicator()
+    private var underMemoryPressure = false
+    private let preparation = ScanPreparation()
+    private var scanCache: PrivacyScan.Cache?
+    private var scanControl: ScanControl?
     private var processing = false
     private var maskingDocument: RedactionImage?
     private var pendingMasks: [(area: CGRect, color: MaskColor)] = []
@@ -90,8 +95,11 @@ import UniformTypeIdentifiers
 
     private func handlePressure(_ event: DispatchSource.MemoryPressureEvent) {
         let low = !event.intersection([.warning, .critical]).isEmpty
+        underMemoryPressure = low
         undoBudget = (low ? 32 : 256) * 1024 * 1024
         guard low else { return }
+        preparation.cancel()
+        scanCache = nil
         let count = workspace.trimUndo(limit: undoBudget)
         history.clear()
         updateControls()
@@ -110,6 +118,7 @@ import UniformTypeIdentifiers
         configureWindow()
         status.stringValue = L.hint
         updateControls()
+        if screenshot == nil && !underMemoryPressure { preparation.warmWhenIdle() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -151,7 +160,12 @@ import UniformTypeIdentifiers
         return !clearOnClose || confirmAll(L.close)
     }
 
+    func windowDidBecomeKey(_ notification: Notification) { prepareScan() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { prepareScan() }
+    func windowDidResignKey(_ notification: Notification) { preparation.cancel() }
+
     func windowWillClose(_ notification: Notification) {
+        preparation.cancel()
         if clearOnClose { clearDocument() }
     }
 
@@ -164,6 +178,7 @@ import UniformTypeIdentifiers
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        preparation.cancel()
         pins.closeAll()
         hotKeys.unregister()
     }
@@ -237,7 +252,10 @@ import UniformTypeIdentifiers
         strip.close = { [weak self] index in self?.closeThumbnail(index) }
         strip.context = { [weak self] index in self?.thumbnailMenu(index) }
         stripWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
-        for view in [toolbar, zoom, viewport, status, sidebar, sidebarButton] {
+        scanIndicator.style = .spinning
+        scanIndicator.controlSize = .small
+        scanIndicator.isDisplayedWhenStopped = false
+        for view in [toolbar, zoom, viewport, status, sidebar, sidebarButton, scanIndicator] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -256,7 +274,9 @@ import UniformTypeIdentifiers
             sidebarButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
             sidebarButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             status.leadingAnchor.constraint(equalTo: sidebarButton.trailingAnchor, constant: 10),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: zoom.leadingAnchor, constant: -8),
+            scanIndicator.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            scanIndicator.leadingAnchor.constraint(equalTo: status.trailingAnchor, constant: 6),
+            scanIndicator.trailingAnchor.constraint(lessThanOrEqualTo: zoom.leadingAnchor, constant: -8),
             zoom.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
             zoom.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
@@ -492,24 +512,79 @@ import UniformTypeIdentifiers
     @objc private func scanPrivacy() { analyze(detect: true) }
     @objc private func scanText() { analyze(detect: false) }
 
+    private var canPrepareScan: Bool {
+        !underMemoryPressure && !busy && !panelOpen && scanCache == nil &&
+            window.isKeyWindow && window.occlusionState.contains(.visible) && NSApp.isActive
+    }
+
+    private func prepareScan() {
+        guard canPrepareScan, let document = screenshot else { preparation.cancel(); return }
+        preparation.schedule(document, allowed: { [weak self] in
+            self?.canPrepareScan == true && ScanPreparation.powerAllowsWork
+        }, completion: { [weak self] cache in
+            guard let self, self.canPrepareScan, self.screenshot?.contentID == cache.contentID,
+                  ScanPreparation.powerAllowsWork else { return }
+            self.scanCache = cache
+        })
+    }
+
     private func analyze(detect: Bool) {
         guard !busy, !panelOpen, let document = screenshot else { return }
+        let id = document.contentID
+        let control = ScanControl { [weak self] region, total in
+            // The main queue keeps the reports in order.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.showScanProgress(region, of: total, for: id) } }
+        }
+        let request = preparation.request
+        let pending = preparation.take(id)
+        if pending != nil { control.follow(request) }
+        let cached = scanCache?.matches(id) == true ? scanCache : nil
+        let snapshot = document.snapshot()
         scanning = true
-        updateControls()
-        status.stringValue = L.scanning
+        scanControl = control
+        updateActionControls()
+        if cached == nil || cached?.result.pendingTiles.isEmpty == false || (detect && cached?.detect == false) {
+            status.stringValue = L.scanning
+        }
         Task {
+            // Avoid flashing a spinner for fast results or leaving it running in a modal loop.
+            let indicator = Task {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                try Task.checkCancellation()
+                scanIndicator.startAnimation(nil)
+            }
             defer {
+                indicator.cancel()
+                scanIndicator.stopAnimation(nil)
+                scanControl = nil
                 scanning = false
                 prompting = false
-                updateControls()
+                if screenshot === document && document.contentID == id {
+                    updateActionControls()
+                } else {
+                    updateControls()
+                }
             }
             do {
-                let image = try document.flattened()
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try PrivacyScan.read(image, detect: detect)
+                let (image, result) = try await Task.detached(priority: .userInitiated) {
+                    var available = cached
+                    if let pending, let result = try? await pending.value {
+                        available = PrivacyScan.Cache(contentID: id, detect: false, result: result)
+                    }
+                    try control.check()
+                    return try PrivacyScan.analyze(snapshot, detect: detect, cached: available, control: control)
                 }.value
-                prompting = true
+                // Escape may have arrived after the last region finished.
+                try control.check()
+                scanControl = nil
+                indicator.cancel()
+                scanIndicator.stopAnimation(nil)
                 status.stringValue = tool.hint
+                guard screenshot === document, document.contentID == id else { return }
+                if !underMemoryPressure && (cached?.detect != true || detect) {
+                    scanCache = PrivacyScan.Cache(contentID: id, detect: detect, result: result)
+                }
+                prompting = true
                 if !detect {
                     if result.text.isEmpty {
                         status.stringValue = L.text("未辨識到文字。", "No text recognized.")
@@ -521,14 +596,35 @@ import UniformTypeIdentifiers
                     return
                 }
                 let areas = PrivacyReview.show(result, image: image, color: mask)
-                guard !areas.isEmpty else { return }
-                try document.redact(areas, color: mask)
+                guard screenshot === document, document.contentID == id, !areas.isEmpty else { return }
+                prompting = false
+                status.stringValue = L.text("正在遮蔽…", "Redacting…")
+                let color = mask
+                let edited = try await Task.detached(priority: .userInitiated) {
+                    try snapshot.redact(areas, color: color)
+                    return snapshot
+                }.value
+                guard screenshot === document, document.contentID == id else { return }
+                document.acceptEdit(edited)
                 tool = .solid
                 status.stringValue = L.text("已遮蔽", "Redacted") + " × " + String(areas.count) + (document.canUndo ? "" : L.tooLarge)
+            } catch is CancellationError {
+                status.stringValue = L.scanCancelled
             } catch {
                 status.stringValue = L.text("本機辨識或遮蔽失敗，請手動檢查。", "Local analysis or redaction failed. Review manually.")
             }
         }
+    }
+
+    private func showScanProgress(_ region: Int, of total: Int, for id: UUID) {
+        guard let scanControl, (try? scanControl.check()) != nil, screenshot?.contentID == id else { return }
+        status.stringValue = L.scanning(region, of: total)
+    }
+
+    private func cancelScan() {
+        guard let scanControl else { return }
+        scanControl.cancel()
+        status.stringValue = L.cancellingScan
     }
 
     @objc private func pinImage() {
@@ -631,6 +727,7 @@ import UniformTypeIdentifiers
         window.onShortcut = { [weak self] key in
             guard let self, !self.panelOpen, self.screenshot != nil else { return false }
             if self.busy {
+                if self.scanControl != nil, key == "\u{1b}" { self.cancelScan(); return true }
                 guard self.maskingDocument != nil, key == "\u{1b}" else { return false }
                 self.canvas.cancelOperation(nil)
                 return true
@@ -1104,6 +1201,7 @@ import UniformTypeIdentifiers
     }
 
     private func updateControls() {
+        if scanCache?.contentID != screenshot?.contentID { scanCache = nil }
         let trimmed = workspace.trimUndo(limit: undoBudget)
         refreshSidebar()
         if trimmed > 0 { status.stringValue = L.text("已縮減舊復原紀錄。", "Older undo history reduced.") }
@@ -1111,10 +1209,17 @@ import UniformTypeIdentifiers
         canvas.image = screenshot?.image
         canvas.annotations = screenshot?.annotations ?? []
         canvas.nextNumber = screenshot?.nextNumber ?? 1
-        syncStyle()
         setScale(scaleMode)
         emptyState.view.isHidden = screenshot != nil
         emptyState.refresh(loading: importing)
+        updateActionControls()
+        prepareScan()
+    }
+
+    // A read-only scan changes availability, not the canvas, zoom or thumbnails.
+    private func updateActionControls() {
+        syncStyle()
+        sidebarButton.isEnabled = !documents.isEmpty && !busy
         for button in [captureButton, captureOptions, advanced] { button.isEnabled = !busy }
         let editable = !busy && screenshot != nil
         undoButton.isEnabled = !busy && screenshot?.canUndo == true

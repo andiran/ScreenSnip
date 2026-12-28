@@ -37,8 +37,10 @@ final class RedactionImage {
     private(set) var isExported = false
     func markExported() { isExported = true }
     func needsConfirmation(clearing: Bool) -> Bool { clearing && !isExported }
-    private(set) var image: CGImage
-    private(set) var annotations: [Annotation] = []
+    // A snapshot starts with its own identity. Undo and redo also replace content.
+    private(set) var contentID = UUID()
+    private(set) var image: CGImage { didSet { contentID = UUID() } }
+    private(set) var annotations: [Annotation] = [] { didSet { contentID = UUID() } }
     var nextNumber: Int {
         (annotations.compactMap { $0.kind == .number ? Int($0.text) : nil }.max() ?? 0) + 1
     }

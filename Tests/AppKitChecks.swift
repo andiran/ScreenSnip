@@ -37,6 +37,7 @@ import AppKit
     print("PASS: empty state fits compact canvas, loading controls and image layout")
     checkAnnotationBar(image: image)
     try checkCaptureControls(image: image, board: board)
+    checkFrozenCapture()
 }
 
 @MainActor func checkAnnotationBar(image: CGImage) {

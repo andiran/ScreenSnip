@@ -14,6 +14,16 @@ private final class RegionView: NSView {
     private var capture: SingleFrameCapture?
     private var start: CGPoint?
     private var selection: CGRect?
+    // The frozen screen shown behind this view, if any. It also feeds the loupe.
+    private let frozen: CGImage?
+
+    init(frame: CGRect, frozen: CGImage?) {
+        self.frozen = frozen
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -43,6 +53,7 @@ private final class RegionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         start = convert(event.locationInWindow, from: nil)
+        if let frozen { sample = frozen; return }
         // Keep a single transient frame for the loupe, separate from the final capture.
         guard zoom > 0, let screen = window?.screen, let id = screen.displayID else { return }
         Task { [weak self] in
@@ -98,6 +109,9 @@ private final class RegionView: NSView {
 final class RegionCapture {
     private var panels: [RegionPanel] = []
     private var legacyCapture: SingleFrameCapture?
+    // Taking focus closes menus in other apps, so an immediate area capture uses the screen
+    // as it was before the overlay appeared. Released as soon as a selection ends.
+    private var frozen: [CGDirectDisplayID: CGImage] = [:]
     private let completion: (CGImage?, String?, CaptureArea?) -> Void
     private let delay: Int
     private let countdown = CaptureCountdown()
@@ -132,8 +146,41 @@ final class RegionCapture {
         case .lastArea:
             guard let lastArea, isCurrent(lastArea) else { completion(nil, L.lastAreaError, nil); return }
             schedule(.display(lastArea))
-        case .area: selectRegion()
+        case .area:
+            // With a delay the screen is captured after the countdown. Recording needs only the area.
+            guard delay == 0, onArea == nil else { selectRegion(); return }
+            Task { selectRegion(await freeze()) }
         }
+    }
+
+    // A display that cannot be frozen falls back to capturing after the selection.
+    private func freeze() async -> [CGDirectDisplayID: CGImage] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        else { return [:] }
+        var frames: [CGDirectDisplayID: CGImage] = [:]
+        for screen in NSScreen.screens {
+            guard let id = screen.displayID, let display = content.displays.first(where: { $0.displayID == id }) else { continue }
+            let area = CaptureArea(displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor,
+                                   rect: CGRect(origin: .zero, size: screen.frame.size))
+            let (filter, configuration) = Self.configureDisplay(display, area: area, content: content)
+            frames[id] = try? await grab(filter, configuration)
+        }
+        return frames
+    }
+
+    // Copy the pixels so that a small selection does not keep the whole screen in memory.
+    static func crop(_ image: CGImage, to area: CaptureArea) -> CGImage? {
+        let full = CGRect(x: 0, y: 0, width: Int(area.size.width * area.scale), height: Int(area.size.height * area.scale))
+        guard image.width == Int(full.width), image.height == Int(full.height) else { return nil }
+        let rect = area.rect.applying(CGAffineTransform(scaleX: area.scale, y: area.scale)).integral.intersection(full)
+        guard let part = image.cropping(to: rect) else { return nil }
+        guard let space = part.colorSpace,
+              let context = CGContext(data: nil, width: part.width, height: part.height, bitsPerComponent: part.bitsPerComponent,
+                                      bytesPerRow: 0, space: space, bitmapInfo: part.bitmapInfo.rawValue) else { return part }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
+        context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        return context.makeImage() ?? part
     }
 
     private func isCurrent(_ area: CaptureArea) -> Bool {
@@ -143,7 +190,8 @@ final class RegionCapture {
         }
     }
 
-    private func selectRegion() {
+    func selectRegion(_ frames: [CGDirectDisplayID: CGImage] = [:]) {
+        frozen = frames
         for screen in NSScreen.screens {
             guard let id = screen.displayID else {
                 continue
@@ -157,11 +205,21 @@ final class RegionCapture {
             panel.level = .screenSaver
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             panel.setFrame(screen.frame, display: false)
-            let view = RegionView(frame: CGRect(origin: .zero, size: screen.frame.size))
+            let bounds = CGRect(origin: .zero, size: screen.frame.size)
+            let view = RegionView(frame: bounds, frozen: frames[id])
             view.onFinish = { [weak self] rect in
                 self?.finishSelection(rect, displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor)
             }
-            panel.contentView = view
+            if let image = frames[id] {
+                let backdrop = NSView(frame: bounds)
+                backdrop.wantsLayer = true
+                backdrop.layer?.contents = image
+                backdrop.layer?.contentsGravity = .resize
+                backdrop.addSubview(view)
+                panel.contentView = backdrop
+            } else {
+                panel.contentView = view
+            }
             panel.makeFirstResponder(view)
             panels.append(panel)
             panel.orderFrontRegardless()
@@ -173,14 +231,21 @@ final class RegionCapture {
         panel.makeKey()
     }
 
-    private func finishSelection(_ rect: CGRect?, displayID: CGDirectDisplayID, size: CGSize, scale: CGFloat) {
+    func finishSelection(_ rect: CGRect?, displayID: CGDirectDisplayID, size: CGSize, scale: CGFloat) {
         guard !panels.isEmpty else { return }
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
+        let frame = frozen[displayID]
+        frozen = [:]
         guard let rect else { completion(nil, nil, nil); return }
         let area = CaptureArea(displayID: displayID, size: size, scale: scale, rect: rect)
         if let onArea { onArea(area); return }
         selection = area
+        if let frame, let image = Self.crop(frame, to: area) {
+            // Leave the mouse event before the completion opens a window or a save panel.
+            DispatchQueue.main.async { self.complete(image) }
+            return
+        }
         schedule(.display(area))
     }
 
@@ -239,7 +304,7 @@ final class RegionCapture {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 let filter: SCContentFilter
-                let configuration = SCStreamConfiguration()
+                let configuration: SCStreamConfiguration
                 switch target {
                 case let .display(area):
                     guard isCurrent(area),
@@ -247,13 +312,7 @@ final class RegionCapture {
                         completion(nil, L.lastAreaError, nil)
                         return
                     }
-                    let ownWindows = content.windows.filter {
-                        $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
-                    }
-                    filter = SCContentFilter(display: display, excludingWindows: ownWindows)
-                    configuration.sourceRect = area.rect
-                    configuration.width = Int(area.rect.width * area.scale)
-                    configuration.height = Int(area.rect.height * area.scale)
+                    (filter, configuration) = Self.configureDisplay(display, area: area, content: content)
                 case let .window(id, pid):
                     guard let window = content.windows.first(where: {
                         $0.windowID == id && $0.owningApplication?.processID == pid && $0.windowLayer == 0
@@ -261,24 +320,40 @@ final class RegionCapture {
                         completion(nil, L.text("視窗已關閉或不在目前桌面。", "The window is no longer on this desktop."), nil)
                         return
                     }
+                    configuration = SCStreamConfiguration()
                     filter = Self.configureWindow(window, displays: content.displays, configuration: configuration)
                 }
-                configuration.showsCursor = false
-                configuration.capturesAudio = false
-                configuration.pixelFormat = kCVPixelFormatType_32BGRA
-                if #available(macOS 14, *) {
-                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter,
-                                                                          configuration: configuration)
-                    complete(image)
-                } else {
-                    let capture = SingleFrameCapture { [weak self] image in self?.complete(image) }
-                    legacyCapture = capture
-                    capture.begin(filter: filter, configuration: configuration)
-                }
+                complete(try await grab(filter, configuration))
             } catch {
                 complete(nil)
             }
         }
+    }
+
+    private func grab(_ filter: SCContentFilter, _ configuration: SCStreamConfiguration) async throws -> CGImage? {
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        if #available(macOS 14, *) {
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        }
+        defer { legacyCapture = nil }
+        return await withCheckedContinuation { continuation in
+            let capture = SingleFrameCapture { continuation.resume(returning: $0) }
+            legacyCapture = capture
+            capture.begin(filter: filter, configuration: configuration)
+        }
+    }
+
+    // ScreenSnip's own windows never appear in a capture.
+    private static func configureDisplay(_ display: SCDisplay, area: CaptureArea,
+                                         content: SCShareableContent) -> (SCContentFilter, SCStreamConfiguration) {
+        let own = content.windows.filter { $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = area.rect
+        configuration.width = Int(area.rect.width * area.scale)
+        configuration.height = Int(area.rect.height * area.scale)
+        return (SCContentFilter(display: display, excludingWindows: own), configuration)
     }
 
     static func configureWindow(_ window: SCWindow, displays: [SCDisplay],
@@ -298,7 +373,6 @@ final class RegionCapture {
     }
 
     private func complete(_ image: CGImage?) {
-        legacyCapture = nil
         completion(image, image == nil ? L.captureError : L.redactHint, image == nil ? nil : selection)
     }
 }

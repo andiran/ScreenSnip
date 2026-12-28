@@ -271,7 +271,13 @@ extension AppController {
         precondition(before > 224 * mib && before <= 256 * mib)
         history.enable(true)
         history.record(seed)
+        scanCache = PrivacyScan.Cache(contentID: documents[3].contentID, detect: false, result: PrivacyScan())
+        selectDocument(2)
+        precondition(scanCache == nil)
+        selectDocument(3)
+        scanCache = PrivacyScan.Cache(contentID: documents[3].contentID, detect: true, result: PrivacyScan())
         handlePressure(.warning)
+        precondition(scanCache == nil && underMemoryPressure)
         precondition(history.images.isEmpty && bytes() <= 32 * mib)
         handlePressure(.critical)
         try documents[3].apply(.solid, inside: band)
@@ -279,6 +285,7 @@ extension AppController {
         let during = bytes()
         precondition(during > 0 && during <= 32 * mib && documents[3].canUndo)
         handlePressure(.normal)
+        precondition(!underMemoryPressure)
         try documents[3].apply(.solid, inside: band)
         updateControls()
         precondition(bytes() > 32 * mib && ids == documents.map(ObjectIdentifier.init) && active == 3)
@@ -303,6 +310,93 @@ extension AppController {
             RunLoop.main.add(timer, forMode: .modalPanel)
         }
         preferences = EditorPreferences()
+        let choices = (0..<300).map { i in
+            PrivacyScan.Finding(category: .email, rect: CGRect(x: i % 90, y: 2, width: 8, height: 8))
+        }
+        let rows = PrivacyRows(choices, image: seed)
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 490, height: 340))
+        scroll.documentView = rows.table
+        rows.table.reloadData()
+        scroll.layoutSubtreeIfNeeded()
+        precondition(rows.table.numberOfRows == 300 && rows.selected.count == 300)
+        precondition(rows.table.view(atColumn: 0, row: 299, makeIfNecessary: false) == nil)
+        func checkbox(_ index: Int) -> NSButton {
+            rows.table.scrollRowToVisible(index)
+            let view = rows.table.view(atColumn: 0, row: index, makeIfNecessary: true)!
+            return view.subviews.compactMap { $0 as? NSButton }.first!
+        }
+        checkbox(0).performClick(nil)
+        checkbox(299).performClick(nil)
+        precondition(checkbox(0).state == .off && rows.selected == choices.dropFirst().dropLast().map(\.rect))
+        print("PASS: 300 lazy previews, first and last checkbox state across scrolling")
+        let scanDoc = RedactionImage(seed)
+        screenshot = scanDoc
+        restoreView(DocumentViewState(), reveal: true)
+        let area = CGRect(x: 2, y: 2, width: 12, height: 10)
+        let result = PrivacyScan(text: "demo", findings: [.init(category: .email, rect: area)])
+        scanCache = PrivacyScan.Cache(contentID: scanDoc.contentID, detect: true, result: result)
+        for response in [NSApplication.ModalResponse.alertSecondButtonReturn, .alertFirstButtonReturn] {
+            answer(response)
+            scanPrivacy()
+            precondition(scanning && !copyButton.isEnabled && !sidebarButton.isEnabled)
+            waitUntil { !self.scanning }
+            precondition(copyButton.isEnabled && sidebarButton.isEnabled)
+            if response == .alertSecondButtonReturn {
+                precondition(!scanDoc.canUndo && scanCache != nil)
+            } else {
+                let reference = RedactionImage(seed)
+                try reference.redact([area], color: mask)
+                precondition(scanCache == nil && pixels(scanDoc.image) == pixels(reference.image))
+                try scanDoc.undo()
+                precondition(pixels(scanDoc.image) == pixels(seed))
+            }
+        }
+        workspace.clear()
+        print("PASS: scan controls, cancel, background batch pixels and undo")
+        if CommandLine.arguments.contains("--vision") {
+            // Escape after taking over background work, during the whole-image pass, then during an extra region.
+            let page = LayoutFixture.fonts()[0]().image
+            for region in [-1, 0, 2] {
+                let document = RedactionImage(page)
+                screenshot = document
+                restoreView(DocumentViewState(), reveal: true)
+                let revision = document.contentID
+                if region < 0 {
+                    preparation.schedule(document, monitor: false, allowed: { true }) { _ in preconditionFailure() }
+                    waitUntil { self.preparation.isRunning }
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    precondition(preparation.isRunning)
+                }
+                region > 0 ? scanPrivacy() : scanText()
+                precondition(scanning && status.stringValue == L.scanning)
+                if region > 0 { waitUntil { self.status.stringValue == L.scanning(region, of: 8) } }
+                else { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+                // Both languages must show the hint in full at the minimum window size.
+                let frame = window.frame, message = status.stringValue
+                window.setContentSize(window.minSize)
+                for text in ["正在補掃 26/26… 按 Esc 取消", "Scanning region 26 of 26… Esc cancels", L.scanCancelled,
+                             "Analysis cancelled. The image is unchanged."] {
+                    status.stringValue = text
+                    window.contentView!.layoutSubtreeIfNeeded()
+                    precondition(status.frame.width >= status.intrinsicContentSize.width, "Truncated: \(text)")
+                }
+                status.stringValue = message
+                window.setFrame(frame, display: true)
+                let start = Date()
+                precondition(window.onShortcut?("\u{1b}") == true && status.stringValue == L.cancellingScan)
+                waitUntil { !self.scanning }
+                let elapsed = Date().timeIntervalSince(start)
+                precondition(elapsed < 3 && status.stringValue == L.scanCancelled)
+                precondition(scanControl == nil && scanCache == nil && !document.canUndo && document.contentID == revision)
+                precondition(copyButton.isEnabled && sidebarButton.isEnabled)
+                print("Cancel latency ms", region, Int(elapsed * 1000))
+                // Late progress must not replace the message.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                precondition(status.stringValue == L.scanCancelled)
+            }
+            workspace.clear()
+            print("PASS: Escape stops a scan, reports progress and leaves the image unchanged")
+        }
         let quick = RedactionImage(seed)
         screenshot = quick
         restoreView(DocumentViewState(), reveal: true)
