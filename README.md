@@ -66,7 +66,7 @@ Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier 
 
 See the [illustrated guide](docs/development/guide.md#english).
 
-- Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find the tool menu and colors at the top, zoom at the bottom right and other actions under More (⋯). The arrow next to Capture offers full screen, window, last area and delay.
+- Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find the tool menu and colors at the top, zoom at the bottom right and other actions under More (⋯). The arrow next to Capture offers full screen, window, last area, delay and scrolling capture.
 - Toggle thumbnails at the bottom left. A dot marks an unexported image. Switching back restores the tool, zoom and scroll position.
 - Hover over a thumbnail and click × to close that image. Command-W closes only the current image. Shift-Command-W closes the window. For an unsaved image, choose Save, Cancel or Discard.
 - Command-click to toggle individual images or Shift-click to select a range. Right-click a selected thumbnail to copy or save that image, or delete the selection. The batch prompt shows the total and unsaved counts. Cancelling keeps the entire group. Closing the active image selects the next surviving image, or the previous one at the end. Closing with × or Command-W keeps optional capture history. Confirming Delete also removes matching originals from capture history. Files on disk stay intact.
@@ -108,9 +108,7 @@ With Always Ask enabled, press Enter (Copy Only) to copy the image and keep edit
 
 ## Recording & Documents
 
-Open this submenu from More, File or the menu bar to record GIF or MP4, join images and manage documents. Switch documents by number or close the current document. Each has independent edits and history. A dot marks unexported items. Open documents remain in memory separately from capture history. Join all documents horizontally or vertically in opening order, with transparent padding and flattened annotations. The result opens separately.
-
-Choose **Scrolling Capture** from the menu beside Capture in the toolbar, the menu bar or File. Capture Delay does not apply. Exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept.
+Open this submenu from More, File or the menu bar to record GIF or MP4, join images and manage documents. For scrolling captures, see [Advanced capture](#advanced-capture). Switch documents by number or close the current document. Each has independent edits and history. A dot marks unexported items. Open documents remain in memory separately from capture history. Join all documents horizontally or vertically in opening order, with transparent padding and flattened annotations. The result opens separately.
 
 Scrolling captures and vertical joins above 48 MP or 32,768 rows split into ordered pages of at most 24 MP and 16,384 rows each. Vertical joins are capped at 96 MP. Check each page before sharing. Right-click a page and choose **Save All Open Pages in Group** to save each open page as a separate numbered PNG. Existing names get a suffix. All pages stay open, including any that failed to save. Redaction previews show the selection and its surroundings. Coordinates start at the top left of the current page.
 
@@ -160,6 +158,7 @@ Open Capture Settings from More in the editor or the menu bar. Each of the four 
 - **Repeat Last Area** keeps only the last successful selection coordinates for this session. Select again if the display ID, size or scale changes.
 - **Capturing an open menu**: open the menu, then press the area shortcut. The app freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
 - **Capture Delay** starts after choosing a target. Choose immediate, 3, 5 or 10 seconds. Cancel from the countdown panel. The delay persists until changed.
+- **Scrolling Capture** is in the menu beside Capture in the toolbar, the menu bar and File. Capture Delay does not apply. In v2.3.1 it is still under Recording & Documents. Exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept. Click Finish on the floating controls or Finish Recording in the menu bar when done.
 - **After Capture** opens the editor by default. Copy, Pin and Save PNG skip redaction and leave the current document intact. Save prompts for a destination.
 
 ### Pins

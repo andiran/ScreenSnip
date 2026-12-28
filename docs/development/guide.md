@@ -32,7 +32,9 @@
 
 ### 長截圖分頁
 
-從工具列「截圖」旁的下拉選單、選單列或「檔案」選擇「捲動長截圖」。此功能不套用延遲秒數。避開固定標頭，每次保留至少一半重疊。完成後從第一頁開始，逐頁核對上下邊緣並完成遮蔽。右鍵點選任一分頁，選「儲存這組所有開啟的分頁」並指定資料夾。已關閉的分頁不會輸出，檔名保留原來的頁碼。
+從工具列「截圖」旁的下拉選單、選單列或「檔案」選擇「捲動長截圖」。此功能不套用延遲秒數。v2.3.1 的入口仍在「更多」的「錄製與文件」。避開固定標頭，每次保留至少一半重疊。完成後從第一頁開始，逐頁核對上下邊緣並完成遮蔽。右鍵點選任一分頁，選「儲存這組所有開啟的分頁」並指定資料夾。已關閉的分頁不會輸出，檔名保留原來的頁碼。
+
+<img src="capture-menu-zh-TW.png" width="154" alt="截圖選單依序列出全螢幕、視窗、上次範圍、延遲截圖與捲動長截圖">
 
 <img src="pages-zh-TW.png" width="720" alt="長圖分為四頁，側邊欄依序列出每頁尺寸">
 
@@ -64,7 +66,9 @@ In Capture Settings, After Capture can bypass editing. Editor copy controls whet
 
 ### Long captures
 
-Choose Scrolling Capture from the menu beside Capture in the toolbar, the menu bar or File. Capture Delay does not apply. Exclude fixed headers and keep at least half of each frame in view as you scroll. Review boundaries and redact each page. Right-click a page, choose Save All Open Pages in Group and select a folder. Closed pages are skipped and original page numbers are preserved.
+Choose Scrolling Capture from the menu beside Capture in the toolbar, the menu bar or File. Capture Delay does not apply. In v2.3.1 it is still under More → Recording &amp; Documents. Exclude fixed headers and keep at least half of each frame in view as you scroll. Review boundaries and redact each page. Right-click a page, choose Save All Open Pages in Group and select a folder. Closed pages are skipped and original page numbers are preserved.
+
+<img src="capture-menu-en.png" width="236" alt="Capture menu with screen, window, last area, delay and scrolling capture">
 
 <img src="pages-en.png" width="720" alt="Four pages of a long capture with dimensions for each thumbnail">
 
