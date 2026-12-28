@@ -4,9 +4,9 @@ Capture, redact and share on macOS.
 
 [繁體中文](README.zh-TW.md) · [Privacy](#privacy) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
 
-A native macOS menu bar app for capturing a screen region, covering sensitive details and sharing a flattened PNG. It runs on Apple silicon and Intel Macs with macOS 13 or later. The interface supports Traditional Chinese (Taiwan) and English. On first launch it follows your system language: Chinese systems get Traditional Chinese, all others get English.
+A native macOS menu bar app for capturing an area, window, display or scrolling page, covering sensitive details and sharing a flattened PNG. Smart Redact and text recognition run locally. The app runs on Apple silicon and Intel Macs with macOS 13 or later. The interface supports Traditional Chinese (Taiwan) and English. On first launch it follows your system language: Chinese systems get Traditional Chinese, all others get English.
 
-<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip editor with the email, phone and booking reference of a made-up record covered in black">
+<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip 2.3.1 editor with three thumbnails in the sidebar and the email, phone and reference of a made-up booking covered in black">
 
 The screenshot uses made-up data.
 
@@ -66,13 +66,13 @@ Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier 
 
 See the [illustrated guide](docs/development/guide.md#english).
 
-- Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find tools and colors at the top, zoom at the bottom right and other actions under More (⋯).
+- Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find the tool menu and colors at the top, zoom at the bottom right and other actions under More (⋯). The arrow next to Capture offers full screen, window, last area and delay.
 - Toggle thumbnails at the bottom left. A dot marks an unexported image. Switching back restores the tool, zoom and scroll position.
 - Hover over a thumbnail and click × to close that image. Command-W closes only the current image. Shift-Command-W closes the window. For an unsaved image, choose Save, Cancel or Discard.
 - Command-click to toggle individual images or Shift-click to select a range. Right-click a selected thumbnail to copy or save that image, or delete the selection. The batch prompt shows the total and unsaved counts. Cancelling keeps the entire group. Closing the active image selects the next surviving image, or the previous one at the end. Closing with × or Command-W keeps optional capture history. Confirming Delete also removes matching originals from capture history. Files on disk stay intact.
 - Drag to see pixel dimensions. Settings offers 2×, 4×, 8× or no loupe. An area capture without a delay first holds a frame of each display in memory for the loupe and the capture itself, and releases them when selection ends or is cancelled. With a delay, the loupe holds only one frame from the start of the drag and the capture is taken after the countdown.
 - Crops show a preview by default. Manual redactions that exceed the undo budget always require confirmation, even with previews off. Adjust position and dimensions there. The app renders at output resolution. Select 1:1 and scroll to inspect actual pixels before applying. Cancel leaves the image intact. Change the Preview preference in Capture Settings.
-- Saved preview and copy choices carry over. Copy Only is the new default. You can ask each time or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
+- Copying keeps the image open by default (Copy Only). Capture Settings can instead ask each time or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
 - Undo images share a 256 MiB budget across documents. Under memory pressure the app reduces this to 32 MiB and clears capture history while retaining open documents. This budget covers undo pixels only.
 
 ## Switch languages
@@ -91,7 +91,11 @@ Buttons, menus and messages update immediately. Your image, undo history and zoo
 | Repeat the last successful region | Control + Shift + 5 |
 | Pin the editor image | Command + P |
 | Capture Settings | Command + , |
+| Capture an area from the editor | Command + N |
 | Open an image / Paste an image | Command + O / Command + V |
+| Smart Redact / Recognize Text | Command + R / Command + T |
+| Style & Share | Command + E |
+| Zoom in / Zoom out / Fit | Command + = / - / 0 |
 | Redo | Command + Shift + Z |
 | Undo / Copy / Save PNG | Command + Z / C / S |
 | Close current image | Command + W |
@@ -132,17 +136,19 @@ Manual and smart redaction share the last RGB color saved locally. Black is the 
 
 ## Smart privacy tools
 
-Press **Command + R** or choose the privacy scan from More to analyze the current image and annotations locally with Apple Vision. Inspect the previews, uncheck false positives and choose Redact Selected. The batch applies opaque masks in the selected color in one undo step. If the original exceeds the 128 MiB undo budget this step cannot be undone.
+Press **Command + R** or choose Smart Redact from More to analyze the current image and annotations locally with Apple Vision. Inspect the previews, uncheck false positives and choose Redact Selected. The batch applies opaque masks in the selected color in one undo step. If the original exceeds the 128 MiB undo budget this step cannot be undone.
 
 Candidates include faces, email addresses, phone numbers, Taiwan IDs, IPv4 addresses, card numbers and some API key and token formats. Check for missed or incorrect detections before sharing. Immediate Copy, Pin and Save actions bypass scanning.
 
-Press **Command + T** to review recognized text. Select a passage and click Copy to copy it, or leave the selection empty for the entire result. ScreenSnip does not automatically save or upload recognized text. Other local software may read the clipboard.
+Press **Command + T** or choose Recognize Text from More to review recognized text. Select a passage and click Copy to copy it, or leave the selection empty for the entire result. ScreenSnip does not automatically save or upload recognized text. Other local software may read the clipboard.
 
 When plugged in under normal thermal conditions with Low Power Mode off, the app can warm up Vision once after launch using synthetic text. Under the same conditions, and without a memory pressure warning, it may start local OCR before you press a shortcut. It waits 180 ms (700 ms during rapid image switches) on the active editor image (at least 8 MP, no annotations or undo/redo history) and starts at most once every 15 seconds. Switching away cancels pending background work. Face detection runs only on request.
 
-For some tall images with dense small text, an explicit OCR or Smart Redact command also scans overlapping regions sequentially at original resolution. This can take several seconds, or more than 20 seconds for wide pages. The status bar shows progress, and Esc cancels without changing the image. The full-image pass is preserved. Review the result for misses and overlapping or repeated items, especially on mixed layouts.
+For some images at least 4,096 px tall with dense small text, an explicit OCR or Smart Redact command also scans overlapping regions sequentially at original resolution. This can take several seconds, or more than 20 seconds for wide pages. The status bar shows progress, and Esc cancels without changing the image. The full-image pass is preserved. Review the result for misses and overlapping or repeated items, especially on mixed layouts.
 
-OCR and Smart Redact share the latest result in memory. Edits and document switches invalidate it. Use `--vision --benchmark` for small scans and `--large-vision` for synthetic large images.
+Shorter images, including ordinary 4K screenshots, get no extra scans. Small monospaced text is especially easy to misread, so emails and other details may be missed. Occasionally an entire image is read in the wrong orientation. Cover anything the scan misses by hand.
+
+OCR and Smart Redact share the latest result in memory. Edits and document switches invalidate it. Use `--vision --benchmark` for small scans, `--large-vision` for synthetic large images and `--layout-vision` for dense layouts.
 
 Run `zsh Tests/run.sh --vision` to test OCR and detection coordinates on a synthetic image.
 
@@ -150,7 +156,7 @@ Run `zsh Tests/run.sh --vision` to test OCR and detection coordinates on a synth
 
 Open Capture Settings from More in the editor or the menu bar. Each of the four global shortcuts can use a modifier combination with a letter or digit, or be turned off. If a new shortcut is taken, the app attempts to restore the previous bindings. The menu bar identifies unavailable shortcuts.
 
-- **Capture Window** lists apps and window titles on the current desktop. If the selected window disappears, capture stops.
+- **Capture Window** lists apps and window titles on the current desktop. If the selected window disappears, capture stops. Pop-up menus are not included. Use an area capture for those.
 - **Repeat Last Area** keeps only the last successful selection coordinates for this session. Select again if the display ID, size or scale changes.
 - **Capturing an open menu**: open the menu, then press the area shortcut. The app freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
 - **Capture Delay** starts after choosing a target. Choose immediate, 3, 5 or 10 seconds. Cancel from the countdown panel. The delay persists until changed.
@@ -164,7 +170,7 @@ Pins remain visible above other windows even after the editor closes or the orig
 
 ## Annotating images
 
-After loading an image, choose a toolbar tool or press a single key in the editor.
+After loading an image, choose from the tool menu in the toolbar or press a single key in the editor. Color and weight controls appear for the selected tool.
 
 | Tool | Key | Action |
 |---|---|---|
