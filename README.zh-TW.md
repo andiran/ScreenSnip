@@ -6,11 +6,11 @@
 
 適用於 macOS 13 以上的 Apple Silicon 與 Intel Mac。從選單列或快捷鍵擷取區域、視窗、全螢幕或捲動長頁，框選個資後複製或儲存成 PNG。智慧遮蔽與文字辨識都在本機執行。介面支援繁體中文（台灣）與英文。首次啟動依系統語言決定：中文系統顯示繁體中文，其他語言顯示英文。
 
-<img src="docs/screenshot-zh-TW.png" width="720" alt="截圖遮蔽 2.3.1 的編輯器，側邊欄有三張縮圖，虛構預約資料中的電子郵件、電話和確認代碼已用黑色遮蔽">
+<img src="docs/screenshot-zh-TW.png" width="720" alt="截圖遮蔽 2.3.2 的編輯器，側邊欄有三張縮圖，虛構預約資料中的電子郵件、電話和確認代碼已用黑色遮蔽">
 
 畫面中的資料皆為虛構。
 
-**[下載 v2.3.1 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip)** · [版本說明](docs/releases/v2.3.1.md) · [MIT 授權](LICENSE)
+**[下載 v2.3.2 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.2.zip)** · [版本說明](docs/releases/v2.3.2.md) · [MIT 授權](LICENSE)
 
 > [!IMPORTANT]
 > 本版僅發布原始碼。請在自己的 Mac 上建置，不提供預先編譯的 App。建置腳本產生的 ZIP 包含本機臨時簽章的 App，未經 Developer ID 簽署或 Apple 公證。
@@ -29,12 +29,12 @@ xcode-select --install
 
 **從 GitHub 下載原始碼 ZIP**
 
-1. 下載 [v2.3.1 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip)。
+1. 下載 [v2.3.2 原始碼 ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.2.zip)。
 2. 到 Finder 的「下載項目」，雙擊下載的 ZIP 解壓縮。
-3. 預設會產生「ScreenSnip-2.3.1」資料夾。回到「終端機」，執行下列指令，切換到這個資料夾。
+3. 預設會產生「ScreenSnip-2.3.2」資料夾。回到「終端機」，執行下列指令，切換到這個資料夾。
 
 ```sh
-cd ~/Downloads/ScreenSnip-2.3.1
+cd ~/Downloads/ScreenSnip-2.3.2
 ```
 
 若存放位置或資料夾名稱不同，可以先輸入 `cd `（最後留一個空白），將解壓縮後的資料夾拖進終端機，再按 Return。請進入包含 `Mac`、`Shared` 和 README 的專案資料夾。
@@ -44,7 +44,7 @@ cd ~/Downloads/ScreenSnip-2.3.1
 在終端機執行
 
 ```sh
-git clone --branch v2.3.1 https://github.com/andiran/ScreenSnip.git
+git clone --branch v2.3.2 https://github.com/andiran/ScreenSnip.git
 cd ScreenSnip
 ```
 
@@ -54,8 +54,8 @@ cd ScreenSnip
 
 ```sh
 mkdir -p .build
-zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.3.1.zip"
-ditto -x -k .build/ScreenSnip-Mac-2.3.1.zip .build/
+zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.3.2.zip"
+ditto -x -k .build/ScreenSnip-Mac-2.3.2.zip .build/
 ```
 
 執行 `open .build`，將「截圖遮蔽.app」拖入「應用程式」。更新前先結束舊版。從「應用程式」啟動後，按 Dock 圖示開啟編輯器，或在選單列按取景框圖示截圖。首次截圖時依提示允許螢幕錄製，必要時重新啟動。重新建置後可能需要再次授權。
@@ -160,7 +160,7 @@ App 在接電、溫度正常且低耗電模式關閉時，可在啟動後以合�
 - **重複上次範圍** 僅在本次執行期間記住上次成功框選的位置，不會保存當時的截圖。螢幕識別碼、大小或縮放比例不同時，請重新框選。
 - **擷取打開的選單** 先打開下拉選單，再按區域截圖快捷鍵。App 會先凍結畫面再讓您框選，選單會留在截圖裡。使用延遲截圖時，請在倒數期間打開選單。
 - **延遲截圖** 可選立即、3、5 或 10 秒。選好目標後開始倒數，可按倒數面板的「取消」。設定會保留到下次使用。
-- **捲動長截圖** 從工具列「截圖」旁的下拉選單、選單列或「檔案」選擇，不套用延遲秒數。v2.3.1 的入口仍在「錄製與文件」。請避開固定導覽列，框選後自行慢慢往下捲動，每次保留至少一半重疊。程式會比對影格並拼接。重複圖案、動畫或大片空白可能造成接縫或遺漏。最長 120 秒，累計上限為 9,600 萬像素或 131,072 列，先到者為準。達到容量限制時會停止並保留已收錄的部分。完成時按浮動控制面板的「完成」或選單列的「結束錄製」。
+- **捲動長截圖** 從工具列「截圖」旁的下拉選單、選單列或「檔案」選擇，不套用延遲秒數。請避開固定導覽列，框選後自行慢慢往下捲動，每次保留至少一半重疊。程式會比對影格並拼接。重複圖案、動畫或大片空白可能造成接縫或遺漏。最長 120 秒，累計上限為 9,600 萬像素或 131,072 列，先到者為準。達到容量限制時會停止並保留已收錄的部分。完成時按浮動控制面板的「完成」或選單列的「結束錄製」。
 - **截圖後** 預設開啟編輯器。選擇直接複製、直接釘選或儲存 PNG 時會略過遮蔽步驟，並保留編輯器原有文件。儲存時會詢問位置。
 
 ### 釘選

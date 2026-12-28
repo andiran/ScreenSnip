@@ -6,11 +6,11 @@ Capture, redact and share on macOS.
 
 A native macOS menu bar app for capturing an area, window, display or scrolling page, covering sensitive details and sharing a flattened PNG. Smart Redact and text recognition run locally. The app runs on Apple silicon and Intel Macs with macOS 13 or later. The interface supports Traditional Chinese (Taiwan) and English. On first launch it follows your system language: Chinese systems get Traditional Chinese, all others get English.
 
-<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip 2.3.1 editor with three thumbnails in the sidebar and the email, phone and reference of a made-up booking covered in black">
+<img src="docs/screenshot-en.png" width="720" alt="ScreenSnip 2.3.2 editor with three thumbnails in the sidebar and the email, phone and reference of a made-up booking covered in black">
 
 The screenshot uses made-up data.
 
-**[Download v2.3.1 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip)** · [Release notes](docs/releases/v2.3.1.md) · [MIT license](LICENSE)
+**[Download v2.3.2 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.2.zip)** · [Release notes](docs/releases/v2.3.2.md) · [MIT license](LICENSE)
 
 > [!IMPORTANT]
 > This is a source-only release. Build it on your Mac. The build script creates a separate ZIP containing a locally signed app with an ad hoc signature, without Developer ID signing or Apple notarization.
@@ -29,12 +29,12 @@ Choose either method.
 
 **Download the source ZIP from GitHub**
 
-1. Download the [v2.3.1 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip).
+1. Download the [v2.3.2 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.2.zip).
 2. Open Downloads in Finder and double-click the ZIP to extract it.
-3. The default folder name is **ScreenSnip-2.3.1**. In Terminal, enter that folder.
+3. The default folder name is **ScreenSnip-2.3.2**. In Terminal, enter that folder.
 
 ```sh
-cd ~/Downloads/ScreenSnip-2.3.1
+cd ~/Downloads/ScreenSnip-2.3.2
 ```
 
 If the folder name or location differs, type `cd ` with a trailing space, drag the extracted folder into Terminal and press Return. Use the project folder containing `Mac`, `Shared` and the README.
@@ -44,7 +44,7 @@ If the folder name or location differs, type `cd ` with a trailing space, drag t
 Run in Terminal
 
 ```sh
-git clone --branch v2.3.1 https://github.com/andiran/ScreenSnip.git
+git clone --branch v2.3.2 https://github.com/andiran/ScreenSnip.git
 cd ScreenSnip
 ```
 
@@ -54,8 +54,8 @@ After either method, run the following in the same Terminal window.
 
 ```sh
 mkdir -p .build
-zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.3.1.zip"
-ditto -x -k .build/ScreenSnip-Mac-2.3.1.zip .build/
+zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.3.2.zip"
+ditto -x -k .build/ScreenSnip-Mac-2.3.2.zip .build/
 ```
 
 Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier version before replacing it. Launch the app from Applications, then click its Dock icon for the editor or use the menu bar viewfinder to capture. Allow screen recording when prompted and relaunch if requested. A new local build may require permission again.
@@ -158,7 +158,7 @@ Open Capture Settings from More in the editor or the menu bar. Each of the four 
 - **Repeat Last Area** keeps only the last successful selection coordinates for this session. Select again if the display ID, size or scale changes.
 - **Capturing an open menu**: open the menu, then press the area shortcut. The app freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
 - **Capture Delay** starts after choosing a target. Choose immediate, 3, 5 or 10 seconds. Cancel from the countdown panel. The delay persists until changed.
-- **Scrolling Capture** is in the menu beside Capture in the toolbar, the menu bar and File. Capture Delay does not apply. In v2.3.1 it is still under Recording & Documents. Exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept. Click Finish on the floating controls or Finish Recording in the menu bar when done.
+- **Scrolling Capture** is in the menu beside Capture in the toolbar, the menu bar and File. Capture Delay does not apply. Exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept. Click Finish on the floating controls or Finish Recording in the menu bar when done.
 - **After Capture** opens the editor by default. Copy, Pin and Save PNG skip redaction and leave the current document intact. Save prompts for a destination.
 
 ### Pins
