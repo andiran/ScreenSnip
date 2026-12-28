@@ -3,6 +3,15 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+if CommandLine.arguments.contains("--large-vision") {
+    try MainActor.assumeIsolated { try checkLargeVision(detect: CommandLine.arguments.contains("--smart")) }
+    exit(0)
+}
+if CommandLine.arguments.contains("--layout-vision") {
+    try MainActor.assumeIsolated { try checkLayoutVision(detect: CommandLine.arguments.contains("--smart")) }
+    exit(0)
+}
+
 let width = 137
 let height = 103
 let area = CGRect(x: 13, y: 8, width: 71, height: 39)
@@ -369,10 +378,12 @@ if #available(macOS 14.4, *), CommandLine.arguments.contains("--window-check") {
     MainActor.assumeIsolated {
         _ = NSApplication.shared
         checkWindowCapture()
+        checkFrozenOverlay()
     }
 }
 #endif
 try checkPrivacy(source)
+checkDenseLayout()
 if CommandLine.arguments.contains("--vision") { try checkVision() }
 
 let presentation = PresentationImage(width: width)

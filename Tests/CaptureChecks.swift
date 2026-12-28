@@ -88,8 +88,99 @@ func checkCaptureSettings() {
     print("PASS: multiple floating pins, zoom, opacity, interaction, release and private clipboard PNG")
 }
 
+// A synthetic screen: white, with a red block near the top left and a blue one near the bottom right.
+@MainActor private func syntheticScreen(_ screen: NSScreen) -> CGImage {
+    let scale = screen.backingScaleFactor
+    let w = Int(screen.frame.width * scale), h = Int(screen.frame.height * scale)
+    let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    context.scaleBy(x: scale, y: scale)
+    context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 40, y: screen.frame.height - 90, width: 60, height: 30))
+    context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+    context.fill(CGRect(x: screen.frame.width - 60, y: 0, width: 60, height: 30))
+    return context.makeImage()!
+}
+
+private func color(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+    var value = [UInt8](repeating: 0, count: 4)
+    let context = CGContext(data: &value, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: colorSpace,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.draw(image, in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+    return value
+}
+
+// The overlay takes focus and closes any open menu, so the result must come from the earlier frame.
+@MainActor func checkFrozenCapture() {
+    guard let screen = NSScreen.main,
+          let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return }
+    let frame = syntheticScreen(screen), size = screen.frame.size, scale = screen.backingScaleFactor
+    let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255], white: [UInt8] = [255, 255, 255, 255]
+    for (rect, corner, last) in [(CGRect(x: 40, y: 60, width: 80, height: 30), red, white),
+                                 (CGRect(x: size.width - 60, y: size.height - 30, width: 60, height: 30), blue, blue)] {
+        var results: [(CGImage?, CaptureArea?)] = []
+        let capture = RegionCapture(delay: 0) { image, _, area in results.append((image, area)) }
+        capture.selectRegion([id: frame])
+        capture.finishSelection(rect, displayID: id, size: size, scale: scale)
+        capture.finishSelection(rect, displayID: id, size: size, scale: scale)
+        precondition(results.isEmpty)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(results.count == 1 && results[0].1?.rect == rect)
+        let image = results[0].0!
+        precondition(image.width == Int(rect.width * scale) && image.height == Int(rect.height * scale))
+        // The crop owns its pixels instead of keeping the whole screen alive.
+        precondition(image.bytesPerRow < frame.bytesPerRow)
+        precondition(color(image, 0, 0) == corner && color(image, image.width - 1, image.height - 1) == last)
+    }
+    var cancelled = 0
+    let capture = RegionCapture(delay: 0) { image, _, area in precondition(image == nil && area == nil); cancelled += 1 }
+    capture.selectRegion([id: frame])
+    capture.finishSelection(nil, displayID: id, size: size, scale: scale)
+    precondition(cancelled == 1)
+    let other = CaptureArea(displayID: id, size: CGSize(width: size.width + 1, height: size.height), scale: scale,
+                            rect: CGRect(x: 0, y: 0, width: 10, height: 10))
+    precondition(RegionCapture.crop(frame, to: other) == nil)
+    print("PASS: area capture uses the frame from before the overlay, with exact edges and cancellation")
+}
+
 #if compiler(>=6.0)
 import ScreenCaptureKit
+
+// Checks that the frozen screen is drawn upright and aligned behind the selection overlay.
+@available(macOS 14.4, *)
+@MainActor func checkFrozenOverlay() {
+    guard let screen = NSScreen.main,
+          let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return }
+    let capture = RegionCapture(delay: 0) { _, _, _ in }
+    capture.selectRegion([id: syntheticScreen(screen)])
+    let number = NSApp.windows.first { $0.isVisible && $0.level == .screenSaver && $0.frame == screen.frame }!.windowNumber
+    var result: Result<CGImage, Error>?
+    Task {
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            let content = try await SCShareableContent.currentProcess
+            guard let target = content.windows.first(where: { Int($0.windowID) == number }) else { throw ImageError.rendering }
+            let configuration = SCStreamConfiguration()
+            configuration.showsCursor = false
+            let filter = RegionCapture.configureWindow(target, displays: content.displays, configuration: configuration)
+            result = .success(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration))
+        } catch { result = .failure(error) }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while result == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+    capture.finishSelection(nil, displayID: id, size: screen.frame.size, scale: screen.backingScaleFactor)
+    guard case let .success(image) = result else { fatalError("Overlay capture: \(String(describing: result))") }
+    let scale = screen.backingScaleFactor
+    let block = color(image, Int(70 * scale), Int(75 * scale)), page = color(image, Int(70 * scale), Int(200 * scale))
+    let footer = color(image, image.width - Int(30 * scale), image.height - Int(15 * scale))
+    // Dimmed by the overlay, but still recognizable and in place.
+    precondition(block[0] > 120 && block[1] < 90 && block[2] < 90, "\(block)")
+    precondition(page.prefix(3).allSatisfy { $0 > 150 && $0 < 240 }, "\(page)")
+    precondition(footer[2] > 120 && footer[0] < 90 && footer[1] < 90, "\(footer)")
+    print("PASS: frozen screen is upright and aligned behind the selection overlay")
+}
 
 // Optional integration test. Only request our own synthetic window, never the display.
 @available(macOS 14.4, *)
