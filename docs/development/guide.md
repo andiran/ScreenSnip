@@ -1,6 +1,6 @@
-# 開發版圖解 / Development build guide
+# 圖解操作與開發紀錄 / Illustrated guide and development notes
 
-[尚未發布的更新說明 / Unreleased changes](../releases/v2.3.1.md)
+[v2.3.1 版本說明 / Release notes](../releases/v2.3.1.md)
 
 以下畫面均使用虛構的預約資料。All examples use fictional booking records.
 

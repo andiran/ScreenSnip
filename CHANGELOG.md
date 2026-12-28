@@ -1,5 +1,16 @@
 # Changelog · 版本紀錄
 
+## 2.3.1
+
+新增縮圖側邊欄、長截圖分頁與連續遮蔽。加強密集小字長圖的辨識，並支援擷取其他 App 打開的選單。包含未正式發布的 2.2.0 至 2.3.0 的變更。
+
+- Manage open images in a thumbnail sidebar with multiple selection. Each image keeps its own tool, zoom, scroll position and undo history.
+- Split long scrolling captures and vertical joins into pages, and save all open pages in a group.
+- Drag solid masks one after another without waiting. Crops show a full-resolution preview by default.
+- Read more text in tall images filled with small print, with progress and Esc to cancel. Recognize Text and Smart Redact share results.
+- Keep open menus from other apps in area captures by freezing the screen before selection.
+- Includes changes from the 2.2.0 to 2.3.0 development versions, which had no release.
+
 ## 2.1.5
 
 確認複製時按 Enter 只複製並繼續編輯，按 Esc 取消。改善中英文工具列間距。
