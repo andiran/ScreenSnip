@@ -1,5 +1,11 @@
 # Changelog · 版本紀錄
 
+## 2.3.2
+
+捲動長截圖移到截圖選單，與其他截圖方式放在一起。
+
+- Move Scrolling Capture from Recording & Documents to the capture menus in the toolbar, menu bar and File. How it captures, joins and splits pages is unchanged.
+
 ## 2.3.1
 
 新增縮圖側邊欄、長截圖分頁與連續遮蔽。加強密集小字長圖的辨識，並支援擷取其他 App 打開的選單。包含未正式發布的 2.2.0 至 2.3.0 的變更。
