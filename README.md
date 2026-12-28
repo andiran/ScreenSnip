@@ -10,7 +10,7 @@ A native macOS menu bar app for capturing a screen region, covering sensitive de
 
 The screenshot uses made-up data.
 
-**[Download v2.1.5 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip)** · [Release notes](docs/releases/v2.1.5.md) · [MIT license](LICENSE)
+**[Download v2.3.1 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip)** · [Release notes](docs/releases/v2.3.1.md) · [MIT license](LICENSE)
 
 > [!IMPORTANT]
 > This is a source-only release. Build it on your Mac. The build script creates a separate ZIP containing a locally signed app with an ad hoc signature, without Developer ID signing or Apple notarization.
@@ -29,12 +29,12 @@ Choose either method.
 
 **Download the source ZIP from GitHub**
 
-1. Download the [v2.1.5 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.1.5.zip).
+1. Download the [v2.3.1 source ZIP](https://github.com/andiran/ScreenSnip/archive/refs/tags/v2.3.1.zip).
 2. Open Downloads in Finder and double-click the ZIP to extract it.
-3. The default folder name is **ScreenSnip-2.1.5**. In Terminal, enter that folder.
+3. The default folder name is **ScreenSnip-2.3.1**. In Terminal, enter that folder.
 
 ```sh
-cd ~/Downloads/ScreenSnip-2.1.5
+cd ~/Downloads/ScreenSnip-2.3.1
 ```
 
 If the folder name or location differs, type `cd ` with a trailing space, drag the extracted folder into Terminal and press Return. Use the project folder containing `Mac`, `Shared` and the README.
@@ -44,7 +44,7 @@ If the folder name or location differs, type `cd ` with a trailing space, drag t
 Run in Terminal
 
 ```sh
-git clone --branch v2.1.5 https://github.com/andiran/ScreenSnip.git
+git clone --branch v2.3.1 https://github.com/andiran/ScreenSnip.git
 cd ScreenSnip
 ```
 
@@ -54,23 +54,23 @@ After either method, run the following in the same Terminal window.
 
 ```sh
 mkdir -p .build
-zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.1.5.zip"
-ditto -x -k .build/ScreenSnip-Mac-2.1.5.zip .build/
+zsh Mac/build.sh "$PWD/.build/ScreenSnip-Mac-2.3.1.zip"
+ditto -x -k .build/ScreenSnip-Mac-2.3.1.zip .build/
 ```
 
 Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier version before replacing it. Launch the app from Applications, then click its Dock icon for the editor or use the menu bar viewfinder to capture. Allow screen recording when prompted and relaunch if requested. A new local build may require permission again.
 
 **Updating** — Download the new tag and follow its build instructions. The Git example checks out a tag in detached HEAD mode. With a clean working tree, run `git fetch --tags` and then `git switch --detach <new-tag>`, replacing the placeholder with the new tag.
 
-## Development build controls
+## Editor controls
 
-See the [illustrated guide and unreleased changes](docs/development/guide.md#english). These features apply to builds from this branch. The stable download above retains its original behavior.
+See the [illustrated guide](docs/development/guide.md#english).
 
 - Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find tools and colors at the top, zoom at the bottom right and other actions under More (⋯).
 - Toggle thumbnails at the bottom left. A dot marks an unexported image. Switching back restores the tool, zoom and scroll position.
 - Hover over a thumbnail and click × to close that image. Command-W closes only the current image. Shift-Command-W closes the window. For an unsaved image, choose Save, Cancel or Discard.
 - Command-click to toggle individual images or Shift-click to select a range. Right-click a selected thumbnail to copy or save that image, or delete the selection. The batch prompt shows the total and unsaved counts. Cancelling keeps the entire group. Closing the active image selects the next surviving image, or the previous one at the end. Closing with × or Command-W keeps optional capture history. Confirming Delete also removes matching originals from capture history. Files on disk stay intact.
-- Drag to see pixel dimensions. Settings offers 2×, 4×, 8× or no loupe. For screen selections the loupe holds a temporary frame of the selected display from the start of the drag until selection ends. The final capture is taken separately.
+- Drag to see pixel dimensions. Settings offers 2×, 4×, 8× or no loupe. An area capture without a delay first holds a frame of each display in memory for the loupe and the capture itself, and releases them when selection ends or is cancelled. With a delay, the loupe holds only one frame from the start of the drag and the capture is taken after the countdown.
 - Crops show a preview by default. Manual redactions that exceed the undo budget always require confirmation, even with previews off. Adjust position and dimensions there. The app renders at output resolution. Select 1:1 and scroll to inspect actual pixels before applying. Cancel leaves the image intact. Change the Preview preference in Capture Settings.
 - Saved preview and copy choices carry over. Copy Only is the new default. You can ask each time or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
 - Undo images share a 256 MiB budget across documents. Under memory pressure the app reduces this to 32 MiB and clears capture history while retaining open documents. This budget covers undo pixels only.
@@ -138,7 +138,7 @@ Candidates include faces, email addresses, phone numbers, Taiwan IDs, IPv4 addre
 
 Press **Command + T** to review recognized text. Select a passage and click Copy to copy it, or leave the selection empty for the entire result. ScreenSnip does not automatically save or upload recognized text. Other local software may read the clipboard.
 
-When plugged in under normal thermal conditions with Low Power Mode off, the development build can warm up Vision once after launch using synthetic text. It may start local OCR before you press a shortcut. It waits 180 ms (700 ms during rapid image switches) on the active editor image (at least 8 MP, no annotations or undo/redo history). It starts at most once every 15 seconds, on AC power with normal thermal conditions, Low Power Mode off and no memory pressure warning. Switching away cancels pending background work. Face detection runs only on request.
+When plugged in under normal thermal conditions with Low Power Mode off, the app can warm up Vision once after launch using synthetic text. Under the same conditions, and without a memory pressure warning, it may start local OCR before you press a shortcut. It waits 180 ms (700 ms during rapid image switches) on the active editor image (at least 8 MP, no annotations or undo/redo history) and starts at most once every 15 seconds. Switching away cancels pending background work. Face detection runs only on request.
 
 For some tall images with dense small text, an explicit OCR or Smart Redact command also scans overlapping regions sequentially at original resolution. This can take several seconds, or more than 20 seconds for wide pages. The status bar shows progress, and Esc cancels without changing the image. The full-image pass is preserved. Review the result for misses and overlapping or repeated items, especially on mixed layouts.
 
@@ -152,7 +152,7 @@ Open Capture Settings from More in the editor or the menu bar. Each of the four 
 
 - **Capture Window** lists apps and window titles on the current desktop. If the selected window disappears, capture stops.
 - **Repeat Last Area** keeps only the last successful selection coordinates for this session. Select again if the display ID, size or scale changes.
-- **Capturing an open menu**: open the menu, then press the area shortcut. The development build freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
+- **Capturing an open menu**: open the menu, then press the area shortcut. The app freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
 - **Capture Delay** starts after choosing a target. Choose immediate, 3, 5 or 10 seconds. Cancel from the countdown panel. The delay persists until changed.
 - **After Capture** opens the editor by default. Copy, Pin and Save PNG skip redaction and leave the current document intact. Save prompts for a destination.
 
@@ -200,7 +200,7 @@ zsh Tests/run.sh
 
 Run `zsh Tests/run.sh --benchmark` for 4K, 5K and 6K timings (median of three operations on synthetic images). On a Mac with a desktop session, add `--appkit` to check a private pasteboard, empty editor layout and HEIC decoding.
 
-In a development checkout, add `--web-scroll` for a local WebKit page with fictional data, private pasteboard and temporary PNG round trips. Use `--stress` separately for a 96 MP workload and simulated memory pressure callbacks. Both need a desktop session. The stress test can use hundreds of MiB. To measure the test process separately from the compiler, use Instruments or run the compiled test executable under `/usr/bin/time -l`.
+Add `--web-scroll` for a local WebKit page with fictional data, private pasteboard and temporary PNG round trips. Use `--stress` separately for a 96 MP workload and simulated memory pressure callbacks. Both need a desktop session. The stress test can use hundreds of MiB. To measure the test process separately from the compiler, use Instruments or run the compiled test executable under `/usr/bin/time -l`.
 
 Tests use synthetic pixels and do not capture your desktop. On macOS 14.4 or later with a Swift 6 compiler, `--window-check` captures only the test process’s own solid-color window. AppKit and capture code live in Mac/. Image processing and undo live in Shared/.
 
