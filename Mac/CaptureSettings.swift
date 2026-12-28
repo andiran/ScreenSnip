@@ -96,7 +96,7 @@ struct CaptureArea: Equatable {
     private let copyMode = NSPopUpButton()
     private let saveMode = NSPopUpButton()
     private let magnifier = NSPopUpButton()
-    private let preview = NSButton(checkboxWithTitle: L.text("預覽遮蔽與裁切", "Preview redactions and crops"), target: nil, action: nil)
+    private let preview = NSPopUpButton()
     private let grid: NSGridView
 
     override init() {
@@ -115,11 +115,12 @@ struct CaptureArea: Equatable {
                                        L.text("複製並刪除（不再詢問）", "Copy and Delete Without Asking")])
         saveMode.addItems(withTitles: [L.text("關閉目前文件", "Close Document"), L.text("繼續編輯", "Keep Editing"),
                                        L.text("關閉文件並隱藏編輯器", "Close Document and Hide Editor")])
+        preview.addItems(withTitles: [L.text("僅裁切", "Crops only"), L.text("遮蔽與裁切", "Redactions and crops"), L.off])
         magnifier.addItems(withTitles: [L.off, "2×", "4×", "8×"])
         rows += [[NSTextField(labelWithString: L.text("編輯器複製", "Editor copy")), copyMode, NSView()],
                  [NSTextField(labelWithString: L.save), saveMode, NSView()],
                  [NSTextField(labelWithString: L.text("框選放大鏡", "Selection loupe")), magnifier, NSView()],
-                 [NSView(), preview, NSView()]]
+                 [NSTextField(labelWithString: L.text("預覽", "Preview")), preview, NSView()]]
         grid = NSGridView(views: rows)
         super.init()
         grid.rowSpacing = 10
@@ -152,13 +153,13 @@ struct CaptureArea: Equatable {
         copyMode.selectItem(at: value.copy.rawValue)
         saveMode.selectItem(at: value.save.rawValue)
         magnifier.selectItem(at: EditorPreferences.magnifications.firstIndex(of: value.magnification) ?? 2)
-        preview.state = value.preview ? .on : .off
+        preview.selectItem(at: value.preview.rawValue)
     }
 
     var editorValue: EditorPreferences {
         EditorPreferences(copy: EditorPreferences.Copy(rawValue: copyMode.indexOfSelectedItem) ?? .ask,
                           save: EditorPreferences.Save(rawValue: saveMode.indexOfSelectedItem) ?? .close,
-                          preview: preview.state == .on,
+                          preview: EditorPreferences.Preview(rawValue: preview.indexOfSelectedItem) ?? .cropOnly,
                           magnification: EditorPreferences.magnifications[magnifier.indexOfSelectedItem])
     }
 

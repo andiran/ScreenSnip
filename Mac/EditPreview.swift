@@ -2,6 +2,7 @@ import AppKit
 
 // Render once at output resolution and apply exactly the result the user approved.
 @MainActor final class EditPreview: NSObject, NSTextFieldDelegate {
+    private let undoBudget: Int
     private let document: RedactionImage
     private let original: CGSize
     private let tool: EditorTool
@@ -17,7 +18,8 @@ import AppKit
     private let alert = NSAlert()
     private let dimensions = NSTextField(labelWithString: "")
 
-    init(_ document: RedactionImage, area: CGRect, tool: EditorTool, mask: MaskColor) throws {
+    init(_ document: RedactionImage, area: CGRect, tool: EditorTool, mask: MaskColor, undoBudget: Int = .max) throws {
+        self.undoBudget = undoBudget
         self.tool = tool
         original = CGSize(width: document.image.width, height: document.image.height)
         self.document = document
@@ -117,6 +119,10 @@ import AppKit
             dimensions.stringValue = L.text("超出圖片範圍", "Outside image bounds")
             return
         }
+        let exceedsBudget = tool != .crop && !document.canRetainPatch(rect, budget: undoBudget)
+        alert.buttons[0].title = exceedsBudget
+            ? L.text("套用並清除復原紀錄", "Apply and Clear Undo History")
+            : L.text("套用", "Apply")
         dimensions.stringValue = L.text("正在產生預覽…", "Rendering preview…")
         let edit = document.snapshot(), selected = tool, ink = mask
         job = ImageJobs.run({

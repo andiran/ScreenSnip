@@ -43,6 +43,27 @@ func verifyChange(from before: Data, to after: Data, within target: CGRect) {
     precondition(changes > Int(target.width * target.height) / 2, "Effect was not applied")
 }
 
+// A fractional selection touching the bottom right must leave no blended edge pixels.
+do {
+    let doc = RedactionImage(source)
+    let rect = CGRect(x: 130.75, y: 99.5, width: 6.25, height: 3.5)
+    precondition(!doc.canRetainPatch(rect, budget: 111) && doc.canRetainPatch(rect, budget: 112))
+    try doc.apply(.solid, inside: rect)
+    let result = pixels(doc.image)
+    verifyChange(from: pattern, to: result, within: rect.integral)
+    for y in 99..<height {
+        for x in 130..<width {
+            let i = (y * width + x) * 4
+            precondition(Array(result[i..<i+4]) == [0, 0, 0, 255])
+        }
+    }
+    try doc.undo()
+    precondition(pixels(doc.image) == pattern)
+    try doc.redo()
+    precondition(pixels(doc.image) == result)
+    print("PASS: fractional solid mask covers edge pixels, undo and redo match")
+}
+
 let document = RedactionImage(source)
 try document.apply(.mosaic, inside: area)
 let mosaic = pixels(document.image)

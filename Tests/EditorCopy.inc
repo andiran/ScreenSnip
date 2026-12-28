@@ -1,25 +1,76 @@
 
 // Combined with AppController.swift by run.sh to exercise private editor state.
 extension AppController {
+    func checkToolbarLayout() {
+        let content = window.contentView!
+        let originalDelay = settings.delay
+        defer {
+            settings.delay = originalDelay
+            configureToolbarMenus()
+            window.appearance = nil
+            tool = .solid
+        }
+        precondition(window.minSize == CGSize(width: 780, height: 460))
+        for language in [InterfaceLanguage.taiwan, .english] {
+            language.save()
+            refreshToolbarLabels()
+            annotationBar.refreshLanguage()
+            fit.title = L.fit
+            fitWidth.title = L.width
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                for delay in [0, 10] {
+                    settings.delay = delay
+                    configureToolbarMenus()
+                    for width: CGFloat in [780, 919, 920, 960] {
+                        window.setFrame(NSRect(origin: window.frame.origin, size: CGSize(width: width, height: 460)), display: true)
+                        for item in EditorTool.allCases {
+                            tool = item
+                            if item == .select { annotationBar.update(tool: item, editable: true, selected: true) }
+                            content.layoutSubtreeIfNeeded()
+                            // A stack can fit every button by expanding the content beyond the actual window.
+                            let available = window.contentRect(forFrameRect: window.frame).width
+                            precondition(available == width && content.bounds.width <= available + 0.5,
+                                         "Toolbar overflow: \(language) \(item) \(delay)s \(content.bounds.width) / \(width)")
+                            let styles = annotationBar.view.arrangedSubviews.filter { !$0.isHidden }
+                            let top: [NSView] = [captureButton, captureOptions, undoButton, redoButton]
+                                + styles + [advanced, copyButton, saveButton]
+                            let bottom: [NSView] = [sidebarButton, smaller, zoomLabel, larger, fitWidth, fit]
+                            for row in [top, bottom] {
+                                var right: CGFloat = 0
+                                let center = row[0].convert(row[0].bounds, to: content).midY
+                                for control in row {
+                                    let box = control.convert(control.bounds, to: content)
+                                    precondition(control.window === window && !control.isHiddenOrHasHiddenAncestor)
+                                    precondition(box.width > 0 && box.minX >= right - 0.5 && box.maxX <= available)
+                                    precondition(box.minY <= center && center <= box.maxY)
+                                    if !(control is NSColorWell) {
+                                        precondition(box.width + 1 >= control.intrinsicContentSize.width, "Clipped control")
+                                    }
+                                    right = box.maxX
+                                }
+                            }
+                        }
+                        for button in [captureButton, copyButton, saveButton] {
+                            precondition(!button.title.isEmpty && button.image != nil)
+                            precondition(button.imagePosition == (width < 920 ? .noImage : .imageLeading))
+                        }
+                        for button in [undoButton, redoButton] {
+                            precondition(button.title.isEmpty && button.imagePosition == .imageOnly && button.toolTip != nil)
+                        }
+                    }
+                }
+            }
+        }
+        print("PASS: toolbar and zoom fit actual window in both languages, appearances and delay states")
+    }
+
     func checkEditorCopy(_ image: CGImage) throws {
         configureWindow()
         let defaults = UserDefaults.standard
         let previous = defaults.string(forKey: "interfaceLanguage")
         defer { defaults.set(previous, forKey: "interfaceLanguage") }
-        window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: true)
-        for language in [InterfaceLanguage.taiwan, .english] {
-            language.save()
-            refreshToolbarLabels()
-            window.contentView?.layoutSubtreeIfNeeded()
-            for button in [captureButton, copyButton, saveButton] {
-                precondition(button.imagePosition == .imageLeading && button.image != nil)
-                precondition(button.frame.width + 1 >= button.intrinsicContentSize.width)
-            }
-            for button in [openButton, undoButton, redoButton, pinButton, fullButton, textButton, privacyButton, exportButton] {
-                precondition(button.title.isEmpty && button.imagePosition == .imageOnly && button.toolTip != nil)
-            }
-        }
-        print("PASS: English and Chinese toolbar labels at minimum window width")
+        checkToolbarLayout()
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         func respond(_ response: NSApplication.ModalResponse, keypad: Bool = false) {
@@ -44,6 +95,7 @@ extension AppController {
             }
             RunLoop.main.add(timer, forMode: .modalPanel)
         }
+        preferences.copy = .ask
         let pending = RedactionImage(image)
         try pending.apply(.solid, inside: CGRect(x: 2, y: 2, width: 10, height: 10))
         screenshot = pending
@@ -87,10 +139,18 @@ extension AppController {
         let suite = UUID().uuidString
         let settings = UserDefaults(suiteName: suite)!
         defer { settings.removePersistentDomain(forName: suite) }
-        preferences = EditorPreferences(copy: .keep, save: .keep, preview: false, magnification: 8)
+        let fresh = EditorPreferences.load(settings)
+        precondition(fresh.copy == .keep && fresh.preview == .cropOnly)
+        settings.set(0, forKey: "editorCopy")
+        settings.set(false, forKey: "skipEditPreview")
+        let legacy = EditorPreferences.load(settings)
+        precondition(legacy.copy == .ask && legacy.preview == .all)
+        settings.set(true, forKey: "skipEditPreview")
+        precondition(EditorPreferences.load(settings).preview == .off)
+        preferences = EditorPreferences(copy: .keep, save: .keep, preview: .off, magnification: 8)
         preferences.store(settings)
         let loaded = EditorPreferences.load(settings)
-        precondition(loaded.copy == .keep && loaded.save == .keep && !loaded.preview && loaded.magnification == 8)
+        precondition(loaded.copy == .keep && loaded.save == .keep && loaded.preview == .off && loaded.magnification == 8)
         let first = RedactionImage(image)
         screenshot = first
         restoreView(DocumentViewState(tool: .blur, scale: .manual(3)), reveal: true)
@@ -242,6 +302,92 @@ extension AppController {
             }
             RunLoop.main.add(timer, forMode: .modalPanel)
         }
+        preferences = EditorPreferences()
+        let quick = RedactionImage(seed)
+        screenshot = quick
+        restoreView(DocumentViewState(), reveal: true)
+        let expected = RedactionImage(seed)
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        var stages = [pixels(seed)]
+        let originalMask = mask
+        for (x, color) in [(2, MaskColor.black), (20, MaskColor(0xff0000)), (24, MaskColor.black)] {
+            let rect = CGRect(x: x, y: 2, width: 12, height: 10)
+            mask = color
+            canvas.onSelection?(rect)
+            precondition(processing && !copyButton.isEnabled && !saveButton.isEnabled)
+            try expected.apply(.solid, inside: rect, color: color)
+            stages.append(pixels(expected.image))
+        }
+        let beforeCopy = clipboard.changeCount
+        try confirmAndCopy(quick, to: clipboard)
+        precondition(clipboard.changeCount == beforeCopy)
+        mask = originalMask
+        waitUntil { !self.processing }
+        precondition(copyButton.isEnabled && saveButton.isEnabled && tool == .solid)
+        try confirmAndCopy(quick, to: clipboard)
+        let expectedPNG = try expected.pngData()
+        precondition(clipboard.data(forType: .png) == expectedPNG && screenshot === quick)
+        for stage in stages.dropLast().reversed() {
+            try quick.undo()
+            precondition(pixels(quick.image) == stage)
+        }
+        for stage in stages.dropFirst() {
+            try quick.redo()
+            precondition(pixels(quick.image) == stage)
+        }
+        print("PASS: rapid overlapping solid masks retain order, colors, individual undo/redo and copied pixels")
+
+        // Finishing a previous edit must not clear a drag already in progress.
+        let center = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        let end = CGPoint(x: center.x + 20, y: center.y + 20)
+        applyEffect(CGRect(x: 1, y: 20, width: 10, height: 5))
+        canvas.begin(at: center, clicks: 1)
+        canvas.change(at: end)
+        waitUntil { !self.processing }
+        canvas.finish(at: end)
+        precondition(processing)
+        waitUntil { !self.processing }
+        print("PASS: a second drag survives completion of the previous mask")
+
+        let small = CGRect(x: 5, y: 6, width: 4, height: 4)
+        let limited = RedactionImage(seed, byteLimit: 256)
+        screenshot = limited
+        restoreView(DocumentViewState(), reveal: true)
+        applyEffect(small)
+        applyEffect(CGRect(x: 10, y: 10, width: 20, height: 20))
+        applyEffect(small.offsetBy(dx: 50, dy: 0))
+        answer(.alertSecondButtonReturn)
+        waitUntil { !self.processing }
+        let reference = RedactionImage(seed)
+        try reference.apply(.solid, inside: small, color: mask)
+        try reference.apply(.solid, inside: small.offsetBy(dx: 50, dy: 0), color: mask)
+        precondition(pixels(limited.image) == pixels(reference.image))
+        print("PASS: cancelling a queued oversized preview preserves the other masks")
+
+        applyEffect(small)
+        applyEffect(CGRect(x: -5, y: 0, width: 2, height: 2))
+        waitUntil { !self.processing }
+        precondition(status.stringValue == L.maskInterrupted)
+        applyEffect(small.offsetBy(dx: 80, dy: 0))
+        waitUntil { !self.processing }
+        try reference.apply(.solid, inside: small.offsetBy(dx: 80, dy: 0), color: mask)
+        precondition(pixels(limited.image) == pixels(reference.image))
+        print("PASS: failed queued mask reports interruption and permits retry")
+
+        applyEffect(small)
+        canvas.begin(at: center, clicks: 1)
+        canvas.change(at: end)
+        precondition(window.onShortcut?("\u{1b}") == true)
+        canvas.finish(at: end)
+        precondition(pendingMasks.isEmpty)
+        applyEffect(small.offsetBy(dx: 35, dy: 0))
+        let replacement = RedactionImage(seed)
+        screenshot = replacement
+        waitUntil { !self.processing }
+        precondition(pendingMasks.isEmpty && !replacement.canUndo && pixels(replacement.image) == pixels(seed))
+        screenshot = nil
+        print("PASS: Escape cancels the active drag and queued edits never cross documents")
         history.enable(true)
         let originals = try (0..<4).map { _ in try Stitch.combine([seed]) }
         for image in originals {
@@ -326,7 +472,7 @@ extension AppController {
         print("PASS: full-resolution modal preview, approved PNG and redo match for four tools on 15,450 rows")
         screenshot = RedactionImage(large)
         restoreView(DocumentViewState(tool: .blur), reveal: true)
-        preferences.preview = false
+        preferences.preview = .off
         applyEffect(box)
         applyEffect(box)
         precondition(processing)

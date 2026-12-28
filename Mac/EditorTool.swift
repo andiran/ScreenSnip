@@ -4,7 +4,7 @@ enum EditorTool: Equatable, CaseIterable {
     case mosaic, blur, solid, crop, select
     case mark(Annotation.Kind)
 
-    static let effects: [Self] = [.mosaic, .blur, .solid, .crop]
+    static let effects: [Self] = [.solid, .mosaic, .blur, .crop]
     static let drawing: [Self] = [.select] + Annotation.Kind.allCases.map(Self.mark)
     static let allCases = effects + drawing
 
@@ -52,7 +52,10 @@ enum EditorTool: Equatable, CaseIterable {
         case .mark(.number): return "1.circle"
         case .mark(.pen): return "pencil.tip"
         case .mark(.highlighter): return "highlighter"
-        default: return "square"
+        case .solid: return "rectangle.fill"
+        case .mosaic: return "square.grid.3x3.fill"
+        case .blur: return "drop"
+        case .crop: return "crop"
         }
     }
 

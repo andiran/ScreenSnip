@@ -53,7 +53,7 @@ enum L {
     static var discard: String { text("捨棄並", "Discard and ") }
     static var quit: String { text("結束", "Quit") }
     static var close: String { text("關閉", "Close") }
-    static var title: String { text("截圖遮蔽 2.2.3", "ScreenSnip 2.2.3") }
+    static var title: String { text("截圖遮蔽 2.3.0", "ScreenSnip 2.3.0") }
     static var tools: String { text("編輯工具", "Editing tools") }
     static var widthHint: String { text("將圖片放大到視窗寬度，可上下捲動", "Fit the image to the window width and scroll vertically") }
     static var smaller: String { text("縮小", "Zoom Out") }
@@ -82,6 +82,9 @@ enum L {
     static var blurDone: String { text("已套用模糊。可繼續框選其他區域。", "Blur applied. Drag to select another area.") }
     static var solidDone: String { text("已套用實色遮蔽。可繼續框選其他區域。", "Opaque mask applied. Drag to select another area.") }
     static var editError: String { text("無法處理這個區域，請重新框選。", "Couldn’t edit this area. Select it again.") }
+    static var maskInterrupted: String {
+        text("遮蔽中斷，請檢查圖片並重新框選未遮蔽處。", "Redaction stopped. Check the image and reselect any uncovered areas.")
+    }
     static var undone: String { text("已復原上一步。", "Last edit undone.") }
     static var undoError: String { text("無法復原上一步。", "Couldn’t undo the last edit.") }
     static var copied: String { text("已複製圖片，僅限在這台 Mac 貼上。", "Copied for pasting on this Mac only.") }

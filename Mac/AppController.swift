@@ -9,20 +9,18 @@ import UniformTypeIdentifiers
     )
     private let canvas = ImageCanvas()
     private let annotationBar = AnnotationBar()
+    private let toolbar = NSStackView()
+    private var compactToolbar = false
     private var mask = MaskColor.load()
     private var penInk = Ink.standard
     private var highlightInk = Ink(red: 1, green: 0.85, blue: 0, width: 6)
     private let viewport = NSScrollView()
-    private lazy var fullButton = button(L.screen, symbol: "display", action: #selector(captureFullScreen))
     private lazy var smaller = NSButton(title: "−", target: self, action: #selector(zoomOut))
     private lazy var larger = NSButton(title: "＋", target: self, action: #selector(zoomIn))
     private lazy var fit = NSButton(title: L.fit, target: self, action: #selector(fitWindow))
     private lazy var fitWidth = NSButton(title: L.width, target: self, action: #selector(fillWidth))
-    private let languagePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let zoomLabel = NSTextField(labelWithString: "100%")
     private let status = NSTextField(labelWithString: L.shortcut)
-    private let effectPicker = NSSegmentedControl(labels: EditorTool.effects.map { $0.label }, trackingMode: .selectOne,
-                                                  target: nil, action: nil)
     private let workspace = DocumentWorkspace()
     private var documents: [RedactionImage] { workspace.documents }
     private var active: Int { workspace.active }
@@ -65,11 +63,10 @@ import UniformTypeIdentifiers
     private var importing = false
     private var scanning = false
     private var processing = false
+    private var maskingDocument: RedactionImage?
+    private var pendingMasks: [(area: CGRect, color: MaskColor)] = []
     private var busy: Bool { processing || regionCapture != nil || recording != nil || importing || scanning }
-    private lazy var privacyButton = button(L.privacy, symbol: "shield.lefthalf.filled", action: #selector(scanPrivacy))
-    private lazy var textButton = button(L.ocr, symbol: "text.viewfinder", action: #selector(scanText))
     private let emptyState = EmptyState()
-    private lazy var openButton = button(L.openImage, symbol: "folder", action: #selector(openImage))
     private lazy var redoButton = button(L.redo, symbol: "arrow.uturn.forward", action: #selector(redo))
     private var prompting = false
     private var panelOpen: Bool { prompting || window.attachedSheet != nil }
@@ -82,9 +79,8 @@ import UniformTypeIdentifiers
     private var lastArea: CaptureArea?
     private let pins = PinnedImages()
     private let history = CaptureHistory()
-    private lazy var exportButton = button(L.decorate, symbol: "square.and.arrow.up", action: #selector(decorate))
+    private let captureOptions = NSPopUpButton(frame: .zero, pullsDown: true)
     private let advanced = NSPopUpButton(frame: .zero, pullsDown: true)
-    private lazy var pinButton = button(L.pin, symbol: "pin", action: #selector(pinImage))
     private lazy var captureButton = button(L.area, symbol: "viewfinder", action: #selector(capture))
     private lazy var undoButton = button(L.undo, symbol: "arrow.uturn.backward", action: #selector(undo))
     private lazy var copyButton = button(L.copy, symbol: "doc.on.doc", action: #selector(copyImage))
@@ -186,38 +182,26 @@ import UniformTypeIdentifiers
         window.center()
 
         tool = .solid
-        effectPicker.target = self
-        effectPicker.action = #selector(effectChanged)
-        for (index, effect) in EditorTool.effects.enumerated() {
-            effectPicker.setToolTip(effect.key.uppercased(), forSegment: index)
-        }
         configureAnnotations()
-        effectPicker.setAccessibilityLabel(L.tools)
         saveButton.bezelColor = .controlAccentColor
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for language in InterfaceLanguage.allCases {
-            languagePicker.addItem(withTitle: language.name)
-            languagePicker.lastItem?.representedObject = language.rawValue
-        }
-        languagePicker.selectItem(withTitle: InterfaceLanguage.current().name)
-        languagePicker.target = self
-        languagePicker.action = #selector(changeEditorLanguage(_:))
-        languagePicker.toolTip = "語言 / Language"
-        languagePicker.setAccessibilityLabel("語言 / Language")
-        refreshToolbarLabels()
         advanced.bezelStyle = .rounded
-        let toolbar = NSStackView(views: [captureButton, fullButton, advanced, openButton, spacer,
-                                          languagePicker, pinButton, exportButton, copyButton, saveButton])
+        for control in [captureButton, captureOptions, undoButton, redoButton, annotationBar.view,
+                        spacer, advanced, copyButton, saveButton] as [NSView] {
+            toolbar.addArrangedSubview(control)
+        }
         fitWidth.toolTip = L.widthHint
         smaller.toolTip = L.smaller
         larger.toolTip = L.larger
         zoomLabel.alignment = .center
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let editBar = NSStackView(views: [effectPicker, undoButton, redoButton, NSView(), smaller, zoomLabel, larger, fitWidth, fit])
-        editBar.spacing = 6
+        let zoom = NSStackView(views: [smaller, zoomLabel, larger, fitWidth, fit])
+        zoom.spacing = 4
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         viewport.hasVerticalScroller = true
         viewport.hasHorizontalScroller = true
         viewport.scrollerStyle = .overlay
@@ -229,7 +213,8 @@ import UniformTypeIdentifiers
         NotificationCenter.default.addObserver(self, selector: #selector(viewportResized),
                                                name: NSView.frameDidChangeNotification, object: viewport.contentView)
         toolbar.orientation = .horizontal
-        toolbar.spacing = 6
+        toolbar.alignment = .centerY
+        refreshToolbarLabels()
 
         canvas.setAccessibilityLabel(L.editor)
         emptyState.install(on: canvas, target: self, openAction: #selector(openImage), pasteAction: #selector(pasteImage))
@@ -242,9 +227,6 @@ import UniformTypeIdentifiers
 
         let content = NSView()
         window.contentView = content
-        let drawing = annotationBar.view
-        drawing.insertArrangedSubview(privacyButton, at: 1)
-        drawing.insertArrangedSubview(textButton, at: 2)
         sidebar.hasVerticalScroller = true
         sidebar.scrollerStyle = .overlay
         sidebar.documentView = strip
@@ -255,7 +237,7 @@ import UniformTypeIdentifiers
         strip.close = { [weak self] index in self?.closeThumbnail(index) }
         strip.context = { [weak self] index in self?.thumbnailMenu(index) }
         stripWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
-        for view in [toolbar, editBar, drawing, viewport, status, sidebar, sidebarButton] {
+        for view in [toolbar, zoom, viewport, status, sidebar, sidebarButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -263,13 +245,7 @@ import UniformTypeIdentifiers
             toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
             toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
             toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            editBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
-            editBar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
-            editBar.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-            drawing.topAnchor.constraint(equalTo: editBar.bottomAnchor, constant: 9),
-            drawing.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
-            drawing.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-            viewport.topAnchor.constraint(equalTo: drawing.bottomAnchor, constant: 12),
+            viewport.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
             stripWidth,
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: viewport.topAnchor),
@@ -280,7 +256,9 @@ import UniformTypeIdentifiers
             sidebarButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
             sidebarButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             status.leadingAnchor.constraint(equalTo: sidebarButton.trailingAnchor, constant: 10),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: toolbar.trailingAnchor),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: zoom.leadingAnchor, constant: -8),
+            zoom.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
+            zoom.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
         ])
     }
@@ -298,18 +276,12 @@ import UniformTypeIdentifiers
         return parent
     }
 
-    @objc private func changeEditorLanguage(_ sender: NSPopUpButton) {
-        if let item = sender.selectedItem { selectLanguage(item) }
-        sender.selectItem(withTitle: InterfaceLanguage.current().name)
-    }
-
     @objc private func selectLanguage(_ sender: NSMenuItem) {
         guard !prompting, !busy, window.attachedSheet == nil,
               let value = sender.representedObject as? String,
               let language = InterfaceLanguage(rawValue: value),
               language != InterfaceLanguage.current() else { return }
         language.save()
-        languagePicker.selectItem(withTitle: language.name)
         configureMenus()
         window.title = L.title + (documents.isEmpty ? "" : "   ·   " + String(active + 1) + " / " + String(documents.count))
         refreshToolbarLabels()
@@ -319,30 +291,38 @@ import UniformTypeIdentifiers
         fitWidth.toolTip = L.widthHint
         smaller.toolTip = L.smaller
         larger.toolTip = L.larger
-        effectPicker.setAccessibilityLabel(L.tools)
         canvas.setAccessibilityLabel(L.editor)
-        for (index, tool) in EditorTool.effects.enumerated() {
-            effectPicker.setLabel(tool.label, forSegment: index)
-        }
         annotationBar.refreshLanguage()
         refreshSidebar()
         status.stringValue = screenshot == nil ? L.hint : tool.hint
         canvas.needsDisplay = true
     }
 
+    // Use the window frame: an oversized stack can stretch the content view beyond it.
+    // Leave room for the English tool names, 10-second delay and solid mask controls.
+    private var needsCompactToolbar: Bool { window.frame.width < 920 }
+
+    func windowDidResize(_ notification: Notification) {
+        if compactToolbar != needsCompactToolbar { refreshToolbarLabels() }
+    }
+
     private func refreshToolbarLabels() {
-        for (control, label) in [(openButton, L.openImage), (undoButton, L.undo), (redoButton, L.redo),
-                                 (pinButton, L.pin), (fullButton, L.screen), (textButton, L.ocr),
-                                 (privacyButton, L.privacy), (exportButton, L.decorate)] {
+        compactToolbar = needsCompactToolbar
+        toolbar.spacing = compactToolbar ? 3 : 6
+        annotationBar.view.spacing = compactToolbar ? 4 : 8
+        for control in toolbar.arrangedSubviews.compactMap({ $0 as? NSControl }) {
+            control.controlSize = compactToolbar ? .small : .regular
+        }
+        for (control, label) in [(undoButton, L.undo), (redoButton, L.redo)] {
             control.title = ""
             control.imagePosition = .imageOnly
             control.toolTip = label
             control.setAccessibilityLabel(label)
         }
-        for (control, label) in [(captureButton, L.area), (copyButton, L.copy), (saveButton, L.save)] {
+        for (control, label) in [(captureButton, L.text("截圖", "Capture")), (copyButton, L.copy), (saveButton, L.text("儲存", "Save"))] {
             // Keep a gap even when the localized title starts with a wide glyph.
-            control.title = "\u{2002}" + label
-            control.imagePosition = .imageLeading
+            control.title = compactToolbar ? label : "\u{2002}" + label
+            control.imagePosition = compactToolbar ? .noImage : .imageLeading
             control.imageHugsTitle = true
             control.setAccessibilityLabel(label)
             control.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -438,18 +418,36 @@ import UniformTypeIdentifiers
         item.menu = menu
         statusItem = item
 
+        configureToolbarMenus()
+    }
+
+    private func configureToolbarMenus() {
+        let captures = NSMenu()
+        captures.addItem(withTitle: settings.delay == 0 ? "" : "\(settings.delay)s", action: nil, keyEquivalent: "")
+        captures.addItem(menuItem(L.screen, action: #selector(captureFullScreen)))
+        captures.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
+        captures.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
+        captures.addItem(delayMenu())
+        captureOptions.menu = captures
+        captureOptions.toolTip = L.afterCapture + " · " + settings.action.title
+        captureOptions.setAccessibilityLabel(L.text("截圖選項", "Capture options"))
+
         let more = NSMenu()
-        let caption = settings.delay == 0 ? L.text("更多", "More") : "\(settings.delay)s"
-        more.addItem(withTitle: caption, action: nil, keyEquivalent: "")
-        more.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
-        more.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
-        more.addItem(delayMenu())
+        more.addItem(withTitle: "⋯", action: nil, keyEquivalent: "")
+        more.addItem(menuItem(L.openImage, action: #selector(openImage)))
+        more.addItem(menuItem(L.paste, action: #selector(pasteImage)))
+        more.addItem(.separator())
+        more.addItem(menuItem(L.privacy, action: #selector(scanPrivacy)))
+        more.addItem(menuItem(L.ocr, action: #selector(scanText)))
+        more.addItem(menuItem(L.pin, action: #selector(pinImage)))
+        more.addItem(menuItem(L.decorate, action: #selector(decorate)))
+        more.addItem(.separator())
         more.addItem(historyMenu())
         more.addItem(workspaceMenu())
         more.addItem(menuItem(L.settings + "…", action: #selector(showSettings)))
         advanced.menu = more
-        advanced.toolTip = L.afterCapture + " · " + settings.action.title
-        advanced.setAccessibilityLabel(L.settings)
+        advanced.toolTip = L.text("更多", "More")
+        advanced.setAccessibilityLabel(advanced.toolTip)
     }
 
     private func delayMenu() -> NSMenuItem {
@@ -550,7 +548,7 @@ import UniformTypeIdentifiers
                                image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(),
                                target: self, action: action)
         control.bezelStyle = .rounded
-        control.imagePosition = .imageLeading
+        control.imagePosition = compactToolbar ? .noImage : .imageLeading
         return control
     }
 
@@ -596,17 +594,11 @@ import UniformTypeIdentifiers
 
     private var tool: EditorTool = .solid {
         didSet {
-            effectPicker.selectedSegment = EditorTool.effects.firstIndex(of: tool) ?? -1
             canvas.sampling = false
             canvas.tool = tool
             syncStyle()
             status.stringValue = tool.hint
         }
-    }
-
-    @objc private func effectChanged() {
-        guard EditorTool.effects.indices.contains(effectPicker.selectedSegment) else { return }
-        tool = EditorTool.effects[effectPicker.selectedSegment]
     }
 
     private func configureAnnotations() {
@@ -637,7 +629,12 @@ import UniformTypeIdentifiers
         canvas.onCommit = { [weak self] mark in self?.commit(mark) }
         canvas.onText = { [weak self] mark in self?.editText(mark) }
         window.onShortcut = { [weak self] key in
-            guard let self, !self.busy, !self.panelOpen, self.screenshot != nil else { return false }
+            guard let self, !self.panelOpen, self.screenshot != nil else { return false }
+            if self.busy {
+                guard self.maskingDocument != nil, key == "\u{1b}" else { return false }
+                self.canvas.cancelOperation(nil)
+                return true
+            }
             switch key {
             case "\u{7f}", "\u{f728}", "\u{8}": self.deleteSelection()
             case "\u{1b}": self.canvas.sampling = false; self.canvas.cancelOperation(nil); self.status.stringValue = self.tool.hint
@@ -888,25 +885,78 @@ import UniformTypeIdentifiers
     }
 
     private func applyEffect(_ area: CGRect) {
-        guard !busy, !panelOpen, let screenshot else { return }
+        guard !panelOpen, let screenshot else { return }
         let selected = tool, ink = mask
-        let failure = selected == .crop ? L.cropError : L.editError
-        if preferences.preview {
-            prompting = true
-            defer { prompting = false }
-            do {
-                let dialog = try EditPreview(screenshot, area: area, tool: selected, mask: ink)
-                guard let (result, color) = dialog.run(), self.screenshot === screenshot else { return }
-                if selected == .solid && color != ink { setMask(color) }
-                finishEdit(screenshot, result, selected)
-            } catch { status.stringValue = failure }
+        if selected == .solid, maskingDocument === screenshot {
+            pendingMasks.append((area, ink))
+            return
+        }
+        guard !busy else { return }
+        let preview = preferences.preview == .all || (selected == .crop && preferences.preview == .cropOnly)
+        if preview || (selected != .crop && !screenshot.canRetainPatch(area, budget: undoBudget)) {
+            previewEdit(screenshot, area, selected, ink)
+        } else if selected == .solid {
+            maskingDocument = screenshot
+            processing = true
+            updateControls()
+            renderMask(screenshot, area, ink)
         } else {
             let result = screenshot.snapshot()
-            performJob(for: screenshot, failure: failure, work: {
+            performJob(for: screenshot, failure: selected == .crop ? L.cropError : L.editError, work: {
                 try selected.apply(to: result, inside: area, color: ink)
                 return result
             }) { self.finishEdit(screenshot, $0, selected) }
         }
+    }
+
+    private func previewEdit(_ document: RedactionImage, _ area: CGRect, _ selected: EditorTool, _ ink: MaskColor) {
+        prompting = true
+        defer { prompting = false }
+        do {
+            let dialog = try EditPreview(document, area: area, tool: selected, mask: ink, undoBudget: undoBudget)
+            guard let (result, color) = dialog.run(), screenshot === document else { return }
+            if selected == .solid && color != ink { setMask(color) }
+            finishEdit(document, result, selected)
+        } catch { status.stringValue = selected == .crop ? L.cropError : L.editError }
+    }
+
+    // Keep only geometry and color in the queue. Snapshot after the preceding edit
+    // has been accepted so overlapping masks and their undo patches stay ordered.
+    private func renderMask(_ document: RedactionImage, _ area: CGRect, _ ink: MaskColor) {
+        let edit = document.snapshot()
+        status.stringValue = L.text("處理中…", "Processing…")
+        ImageJobs.run({
+            try edit.apply(.solid, inside: area, color: ink)
+        }) { [weak self] result in
+            guard let self else { return }
+            guard self.screenshot === document else { self.endMasking(); return }
+            guard case .success = result else {
+                self.endMasking()
+                self.status.stringValue = L.maskInterrupted
+                return
+            }
+            document.acceptEdit(edit)
+            self.status.stringValue = L.solidDone
+            while !self.pendingMasks.isEmpty {
+                let next = self.pendingMasks.removeFirst()
+                if document.canRetainPatch(next.area, budget: self.undoBudget) {
+                    self.updateControls()
+                    self.renderMask(document, next.area, next.color)
+                    return
+                }
+                // Memory pressure can change the undo budget while a mask waits.
+                self.previewEdit(document, next.area, .solid, next.color)
+                guard self.screenshot === document else { break }
+            }
+            self.endMasking()
+        }
+    }
+
+    private func endMasking() {
+        pendingMasks.removeAll()
+        maskingDocument = nil
+        processing = false
+        updateControls()
     }
 
     private func finishEdit(_ document: RedactionImage, _ result: RedactionImage, _ selected: EditorTool) {
@@ -961,6 +1011,7 @@ import UniformTypeIdentifiers
 
     private func confirmAndCopy(_ document: RedactionImage, rendered: CGImage? = nil,
                                 to board: NSPasteboard = .general) throws {
+        guard !busy else { return }
         let wasPrompting = prompting
         prompting = true
         defer { prompting = wasPrompting }
@@ -1064,9 +1115,8 @@ import UniformTypeIdentifiers
         setScale(scaleMode)
         emptyState.view.isHidden = screenshot != nil
         emptyState.refresh(loading: importing)
-        for button in [openButton, captureButton, fullButton, advanced, languagePicker] { button.isEnabled = !busy }
+        for button in [captureButton, captureOptions, advanced] { button.isEnabled = !busy }
         let editable = !busy && screenshot != nil
-        effectPicker.isEnabled = editable
         undoButton.isEnabled = !busy && screenshot?.canUndo == true
         redoButton.isEnabled = !busy && screenshot?.canRedo == true
         switch preferences.copy {
@@ -1076,10 +1126,6 @@ import UniformTypeIdentifiers
         }
         copyButton.isEnabled = editable
         saveButton.isEnabled = editable
-        exportButton.isEnabled = editable
-        pinButton.isEnabled = editable
-        privacyButton.isEnabled = editable
-        textButton.isEnabled = editable
     }
 }
 
@@ -1198,7 +1244,7 @@ extension AppController: NSMenuDelegate {
                 try confirmAndCopy(screenshot, rendered: rendered)
             case .share:
                 let image = NSImage(cgImage: rendered, size: .zero)
-                NSSharingServicePicker(items: [image]).show(relativeTo: exportButton.bounds, of: exportButton, preferredEdge: .minY)
+                NSSharingServicePicker(items: [image]).show(relativeTo: advanced.bounds, of: advanced, preferredEdge: .minY)
             }
         } catch { status.stringValue = L.text("無法匯出圖片，請檢查尺寸和儲存位置。", "Export failed. Check image size and destination.") }
     }

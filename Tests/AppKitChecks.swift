@@ -42,10 +42,10 @@ import AppKit
 @MainActor func checkAnnotationBar(image: CGImage) {
     let bar = AnnotationBar()
     bar.update(tool: .solid, editable: true, selected: false)
-    let picker = bar.view.arrangedSubviews[0] as! NSSegmentedControl
-    precondition(picker.selectedSegment == -1 && picker.segmentCount == 8)
-    let palette = bar.view.arrangedSubviews.compactMap { $0 as? NSPopUpButton }.first { $0.item(at: 0)?.image != nil }!
-    let well = bar.view.arrangedSubviews.compactMap { $0 as? NSColorWell }.first!
+    let picker = bar.view.arrangedSubviews[0] as! NSPopUpButton
+    precondition(picker.titleOfSelectedItem == L.solid && picker.numberOfItems == 12)
+    let palette = bar.view.arrangedSubviews.dropFirst().compactMap { $0 as? NSPopUpButton }.first { $0.item(at: 0)?.image != nil }!
+    let well = bar.view.arrangedSubviews.dropFirst().compactMap { $0 as? NSColorWell }.first!
     precondition(well.isEnabled && !palette.isHidden)
     var mask: MaskColor?
     bar.onStyle = { mask = MaskColor(ink: $0) }
@@ -58,9 +58,9 @@ import AppKit
     print("PASS: solid palette buttons and alpha-independent color well")
     var chosen: EditorTool?
     bar.onTool = { chosen = $0 }
-    for (index, tool) in EditorTool.drawing.enumerated() {
-        precondition(picker.image(forSegment: index) != nil)
-        picker.selectedSegment = index
+    for (index, tool) in EditorTool.allCases.enumerated() {
+        precondition(picker.item(at: index)?.image != nil)
+        picker.selectItem(at: index)
         _ = picker.sendAction(picker.action, to: picker.target)
         precondition(chosen == tool)
     }
@@ -68,7 +68,7 @@ import AppKit
     precondition(!delete.isEnabled)
     bar.update(tool: .select, editable: true, selected: true)
     precondition(delete.isEnabled)
-    let weight = bar.view.arrangedSubviews.compactMap { $0 as? NSPopUpButton }.first!
+    let weight = bar.view.arrangedSubviews.dropFirst().compactMap { $0 as? NSPopUpButton }.first { !$0.isHidden }!
     var ink: Ink?
     bar.onStyle = { ink = $0 }
     weight.selectItem(withTitle: "8 px")
