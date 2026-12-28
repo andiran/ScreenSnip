@@ -16,9 +16,12 @@ final class ImageCanvas: NSView {
             displaySize = .zero
             zoom = 1
         }
+        let size = CGSize(width: max(viewport.width, displaySize.width),
+                          height: max(viewport.height, displaySize.height))
+        // Refreshing pixels after a mask must not cancel the next drag.
+        if tool == .solid, anchor != nil, previous.size == displaySize, bounds.size == size { return }
         clearSelection()
-        setFrameSize(CGSize(width: max(viewport.width, displaySize.width),
-                            height: max(viewport.height, displaySize.height)))
+        setFrameSize(size)
         if !previous.isEmpty {
             let x = (center.x - previous.minX) / previous.width
             let y = (center.y - previous.minY) / previous.height

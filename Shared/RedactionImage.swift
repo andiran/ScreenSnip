@@ -130,14 +130,21 @@ final class RedactionImage {
         historyBytes += bytes
     }
 
+    func canRetainPatch(_ rect: CGRect, budget: Int) -> Bool {
+        let area = rect.integral
+        return area.width * area.height * 4 <= CGFloat(min(byteLimit, budget))
+    }
+
     func apply(_ effect: Effect, inside area: CGRect, color: MaskColor = .black) throws {
+        // Cover every touched pixel, using the same bounds for undo and annotation clipping.
+        let area = effect == .solid ? area.integral : area
         let extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard extent.contains(area), !area.isEmpty, let original = image.cropping(to: area)
             else { throw ImageError.rendering }
         // Keep only the selected pixels for undo. Never retain a crop backed by the whole page.
         var previous: CGImage?
         if original.width * original.height * 4 <= byteLimit {
-            let undo = try Self.bitmap(width: original.width, height: original.height)
+            let undo = try Self.bitmap(width: original.width, height: original.height, rowBytes: original.width * 4)
             undo.setBlendMode(.copy)
             undo.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
             guard let copy = undo.makeImage() else { throw ImageError.rendering }
@@ -287,10 +294,10 @@ final class RedactionImage {
         image = updated
     }
 
-    private static func bitmap(width: Int, height: Int) throws -> CGContext {
+    private static func bitmap(width: Int, height: Int, rowBytes: Int = 0) throws -> CGContext {
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: 0, space: colorSpace,
+            bytesPerRow: rowBytes, space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { throw ImageError.rendering }
         return context

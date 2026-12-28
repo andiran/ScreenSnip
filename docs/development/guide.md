@@ -1,6 +1,6 @@
 # 開發版圖解 / Development build guide
 
-[尚未發布的更新說明 / Unreleased changes](../releases/v2.2.3.md)
+[尚未發布的更新說明 / Unreleased changes](../releases/v2.3.0.md)
 
 以下畫面均使用虛構的預約資料。All examples use fictional booking records.
 
@@ -8,9 +8,15 @@
 
 ### 框選與預覽
 
-左側點選縮圖切換文件。拖曳時查看放大鏡與像素尺寸。預覽的 X、Y 從目前圖片左上角起算，調整後按「套用」。勾選 1:1 並捲動可查看實際像素。按「取消」不會改動圖片。
+1. 按「截圖」擷取畫面。預設已選取實色遮蔽，直接拖曳框住敏感內容。放大鏡會顯示框選範圍的像素尺寸。
+2. 放開滑鼠後可立即框選下一處。即使上一筆還在處理，實色遮蔽也會依序套用。按 Esc 取消正在拖曳的框選，按 ⌘Z 復原上一筆。
+3. 等「複製」與「儲存」恢復可用，檢查每一處遮蔽後再按 ⌘C。若顯示「遮蔽中斷」，請先重新框選未遮蔽處。
+
+視窗較窄時，單排工具列上的「截圖」、「複製」和「儲存」只顯示文字。右下角可以調整縮放。左側縮圖可切換文件。
 
 <img src="editor-zh-TW.png" width="720" alt="已選取兩張縮圖，編輯器正在框選並顯示像素尺寸與放大鏡">
+
+預設僅裁切會先預覽。即使關閉預覽，超出復原額度的手動遮蔽仍須確認。X、Y 從目前圖片左上角起算。可縮小範圍、勾選 1:1 查看實際像素，或取消此次操作。要逐次預覽，請在「⋯」的「截圖設定」選「遮蔽與裁切」。
 
 <img src="preview-zh-TW.png" width="420" alt="實色遮蔽局部預覽與位置、尺寸和顏色控制">
 
@@ -34,9 +40,15 @@
 
 ### Selection and preview
 
-Click a thumbnail to switch documents. Drag to see the loupe and pixel dimensions. X and Y are measured from the current image’s top left. Check 1:1 and scroll to inspect actual pixels. Choose Apply to commit or Cancel to leave the image unchanged.
+1. Click Capture and drag over sensitive details. Redact is selected by default. The loupe shows the selection size in pixels.
+2. Release and start the next selection immediately. Solid masks apply in order, even while an earlier edit is processing. Esc cancels the current drag. Command-Z undoes the previous edit.
+3. Wait for Copy and Save to become available. Check each mask before pressing Command-C. If you see “Redaction stopped”, reselect any uncovered areas first.
+
+In narrow windows, Capture, Copy and Save show text only in the single toolbar. Zoom at the bottom right and switch documents using the thumbnails on the left.
 
 <img src="editor-en.png" width="720" alt="Two selected thumbnails and a selection loupe showing pixel dimensions">
+
+Crops show a preview by default. Manual redactions exceeding the undo budget require confirmation even with previews off. X and Y start at the top left of the current image. Reduce the area, select 1:1 to inspect pixels or cancel this edit. To preview each edit, choose Redactions and crops in Capture Settings under More (⋯).
 
 <img src="preview-en.png" width="420" alt="Local redaction preview with coordinates, size and color controls">
 
@@ -48,7 +60,7 @@ Command-click individual images or Shift-click a range. The menu identifies the 
 
 In Capture Settings, After Capture can bypass editing. Editor copy controls whether to ask, copy only or discard the current document after copying successfully.
 
-<img src="settings-en.png" width="320" alt="Capture actions, copy and save preferences, loupe and previews">
+<img src="settings-en.png" width="390" alt="Capture actions, copy and save preferences, loupe and previews">
 
 ### Long captures
 

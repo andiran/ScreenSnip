@@ -2,14 +2,12 @@ import AppKit
 
 @MainActor final class AnnotationBar: NSObject {
     let view = NSStackView()
-    private let picker = NSSegmentedControl()
+    private let picker = NSPopUpButton()
     private let color = NSColorWell()
     private let palette = NSPopUpButton()
     private let sample = NSButton()
     var onSample: (() -> Void)?
     private let weight = NSPopUpButton()
-    private let colorLabel = NSTextField(labelWithString: "")
-    private let widthLabel = NSTextField(labelWithString: "")
     private let delete = NSButton()
     private let widths: [CGFloat] = [1, 2, 4, 6, 8, 12, 16, 24]
     var onTool: ((EditorTool) -> Void)?
@@ -18,11 +16,8 @@ import AppKit
 
     override init() {
         super.init()
-        picker.segmentCount = EditorTool.drawing.count
-        picker.trackingMode = .selectOne
         picker.target = self
         picker.action = #selector(choose)
-        for index in EditorTool.drawing.indices { picker.setWidth(36, forSegment: index) }
         palette.target = self
         palette.action = #selector(preset)
         sample.bezelStyle = .rounded
@@ -45,14 +40,10 @@ import AppKit
         delete.imagePosition = .imageOnly
         delete.target = self
         delete.action = #selector(deleteMark)
-        for label in [widthLabel, colorLabel] {
-            label.font = .systemFont(ofSize: 12)
-            label.textColor = .secondaryLabelColor
-        }
         view.orientation = .horizontal
         view.alignment = .centerY
         view.spacing = 8
-        for item in [picker, NSView(), colorLabel, color, widthLabel, weight, palette, sample, delete] as [NSView] {
+        for item in [picker, palette, color, sample, weight, delete] as [NSView] {
             view.addArrangedSubview(item)
         }
         refreshLanguage()
@@ -82,34 +73,36 @@ import AppKit
         palette.setAccessibilityLabel(L.solid)
         sample.toolTip = L.text("從圖片取色", "Sample from image")
         sample.setAccessibilityLabel(sample.toolTip)
-        picker.setAccessibilityLabel(L.text("標註工具", "Annotations"))
-        for (index, tool) in EditorTool.drawing.enumerated() {
-            picker.setToolTip("\(tool.label) (\(tool.key.uppercased()))", forSegment: index)
-            picker.setImage(NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.label), forSegment: index)
+        let selected = picker.indexOfSelectedItem
+        picker.removeAllItems()
+        picker.setAccessibilityLabel(L.tools)
+        for tool in EditorTool.allCases {
+            picker.addItem(withTitle: tool.label)
+            picker.lastItem?.image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil)
+            picker.lastItem?.toolTip = tool.key.uppercased()
         }
-        colorLabel.stringValue = L.text("顏色", "Color")
-        widthLabel.stringValue = L.text("粗細", "Weight")
-        color.setAccessibilityLabel(colorLabel.stringValue)
-        weight.setAccessibilityLabel(widthLabel.stringValue)
+        picker.selectItem(at: max(0, selected))
+        color.setAccessibilityLabel(L.text("顏色", "Color"))
+        weight.setAccessibilityLabel(L.text("粗細", "Weight"))
         delete.toolTip = L.text("刪除標註 (Delete)", "Delete mark (Delete)")
         delete.setAccessibilityLabel(delete.toolTip)
     }
 
     func update(tool: EditorTool, editable: Bool, selected: Bool) {
-        picker.selectedSegment = EditorTool.drawing.firstIndex(of: tool) ?? -1
+        picker.selectItem(at: EditorTool.allCases.firstIndex(of: tool) ?? 0)
         picker.isEnabled = editable
-        delete.isEnabled = editable && selected
-        let styling = editable && (selected || (tool != .select && EditorTool.drawing.contains(tool)))
         let solid = tool == .solid
+        let styling = EditorTool.drawing.contains(tool) && (selected || tool != .select)
         palette.isHidden = !solid
         sample.isHidden = !solid
-        delete.isHidden = solid
-        weight.isHidden = solid
-        widthLabel.isHidden = solid
+        color.isHidden = !solid && !styling
+        delete.isHidden = !selected || !styling
+        delete.isEnabled = editable && selected
+        weight.isHidden = !styling
         palette.isEnabled = editable
         sample.isEnabled = editable
-        color.isEnabled = styling || (solid && editable)
-        weight.isEnabled = styling
+        color.isEnabled = editable && (solid || styling)
+        weight.isEnabled = editable && styling
         if !color.isEnabled { color.deactivate() }
     }
 
@@ -135,8 +128,8 @@ import AppKit
     }
 
     @objc private func choose() {
-        guard EditorTool.drawing.indices.contains(picker.selectedSegment) else { return }
-        onTool?(EditorTool.drawing[picker.selectedSegment])
+        guard EditorTool.allCases.indices.contains(picker.indexOfSelectedItem) else { return }
+        onTool?(EditorTool.allCases[picker.indexOfSelectedItem])
     }
 
     @objc private func styleChanged() {

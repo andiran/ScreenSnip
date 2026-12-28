@@ -66,19 +66,18 @@ Run `open .build` and drag 截圖遮蔽.app into Applications. Quit any earlier 
 
 See the [illustrated guide and unreleased changes](docs/development/guide.md#english). These features apply to builds from this branch. The stable download above retains its original behavior.
 
+- Drag to apply a solid mask on release. Keep dragging over other areas while earlier masks finish. Each solid mask applies in order. Use Command-Z to undo one at a time. When Copy becomes available, check the result before pressing Command-C. Find tools and colors at the top, zoom at the bottom right and other actions under More (⋯).
 - Toggle thumbnails at the bottom left. A dot marks an unexported image. Switching back restores the tool, zoom and scroll position.
 - Hover over a thumbnail and click × to close that image. Command-W closes only the current image. Shift-Command-W closes the window. For an unsaved image, choose Save, Cancel or Discard.
 - Command-click to toggle individual images or Shift-click to select a range. Right-click a selected thumbnail to copy or save that image, or delete the selection. The batch prompt shows the total and unsaved counts. Cancelling keeps the entire group. Closing the active image selects the next surviving image, or the previous one at the end. Closing with × or Command-W keeps optional capture history. Confirming Delete also removes matching originals from capture history. Files on disk stay intact.
 - Drag to see pixel dimensions. Settings offers 2×, 4×, 8× or no loupe. For screen selections the loupe holds a temporary frame of the selected display from the start of the drag until selection ends. The final capture is taken separately.
-- Adjust position and dimensions in the preview. The app renders at output resolution. Select 1:1 and scroll to inspect actual pixels before applying. Cancel leaves the image intact. You can disable previews in Settings.
-- Copy asks by default. Return copies only. You can always copy only or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
+- Crops show a preview by default. Manual redactions that exceed the undo budget always require confirmation, even with previews off. Adjust position and dimensions there. The app renders at output resolution. Select 1:1 and scroll to inspect actual pixels before applying. Cancel leaves the image intact. Change the Preview preference in Capture Settings.
+- Saved preview and copy choices carry over. Copy Only is the new default. You can ask each time or automatically discard the current document and hide the editor after copying. Save can close the current document, keep it open or close it and hide the editor. Failed quick copies and saves open the new capture in the editor.
 - Undo images share a 256 MiB budget across documents. Under memory pressure the app reduces this to 32 MiB and clears capture history while retaining open documents. This budget covers undo pixels only.
 
 ## Switch languages
 
-In the editor toolbar, open the language picker near the Copy button and choose **English** or **繁體中文（台灣）**.
-
-You can also click the viewfinder in the Mac menu bar, then choose **語言 / Language → English** or **繁體中文（台灣）**. With the editor open, the same submenu is available in the app menu.
+Click the viewfinder in the Mac menu bar, then choose **語言 / Language → English** or **繁體中文（台灣）**. With the editor open, the same submenu is available in the app menu.
 
 Buttons, menus and messages update immediately. Your image, undo history and zoom stay in place. ScreenSnip remembers the language when you relaunch. The app name in Finder remains 截圖遮蔽. macOS controls the language of system permission prompts and the Save panel.
 
@@ -95,11 +94,13 @@ Buttons, menus and messages update immediately. Your image, undo history and zoo
 | Open an image / Paste an image | Command + O / Command + V |
 | Redo | Command + Shift + Z |
 | Undo / Copy / Save PNG | Command + Z / C / S |
-| Close editor / Quit app | Command + W / Q |
+| Close current image | Command + W |
+| Close editor window | Shift + Command + W |
+| Quit app | Command + Q |
 
 Use the menu bar if a shortcut is unavailable. After capture, drag over private information with Redact (fully opaque) selected. Mosaic and blur can leave recognizable details. Crop keeps the selected area. Use Fit Width to fill the width (very narrow images stop at 800% of Fit) or Fit to review the entire image. Inspect the exported PNG before sharing.
 
-Press Enter (Copy Only) to copy the image and keep editing. Choose Cancel to leave the clipboard and editor unchanged. Confirming Copy and Delete from the editor (Command + C) or Style & Share hides the editor and clears the current image, its undo stack and matching capture history entry. Reopen the editor to resume other documents. Original files remain on disk. Failed copies keep the image open.
+With Always Ask enabled, press Enter (Copy Only) to copy the image and keep editing. Choose Cancel to leave the clipboard and editor unchanged. Confirming Copy and Delete from the editor (Command + C) or Style & Share hides the editor and clears the current image, its undo stack and matching capture history entry. Reopen the editor to resume other documents. Original files remain on disk. Failed copies keep the image open.
 
 ## Recording & Documents
 
@@ -117,7 +118,7 @@ View Updates opens [GitHub Releases](https://github.com/andiran/ScreenSnip/relea
 
 ## Style and share
 
-Press Command + E or use the toolbar share button to preview proportional scaling, padding, rounded corners, shadow and backgrounds. Width excludes padding. Shadows require padding. Choose transparency, white, charcoal or three gradients. Output is limited to 48 MP and 32,768 pixels per side.
+Press Command + E or open Style & Share from More to preview proportional scaling, padding, rounded corners, shadow and backgrounds. Width excludes padding. Shadows require padding. Choose transparency, white, charcoal or three gradients. Output is limited to 48 MP and 32,768 pixels per side.
 
 Save As supports PNG, JPEG with adjustable quality (white under transparency) and TIFF. Copy uses PNG. Share passes a flattened image to your chosen macOS service. Styles apply to one export and leave the editable document intact. Command + S still saves a quick PNG.
 
@@ -131,7 +132,7 @@ Manual and smart redaction share the last RGB color saved locally. Black is the 
 
 ## Smart privacy tools
 
-Press **Command + R** or click the shield in the editor to analyze the current image and annotations locally with Apple Vision. Inspect the previews, uncheck false positives and choose Redact Selected. The batch applies opaque masks in the selected color in one undo step. If the original exceeds the 128 MiB undo budget this step cannot be undone.
+Press **Command + R** or choose the privacy scan from More to analyze the current image and annotations locally with Apple Vision. Inspect the previews, uncheck false positives and choose Redact Selected. The batch applies opaque masks in the selected color in one undo step. If the original exceeds the 128 MiB undo budget this step cannot be undone.
 
 Candidates include faces, email addresses, phone numbers, Taiwan IDs, IPv4 addresses, card numbers and some API key and token formats. Check for missed or incorrect detections before sharing. Immediate Copy, Pin and Save actions bypass scanning.
 
@@ -150,7 +151,7 @@ Open Capture Settings from More in the editor or the menu bar. Each of the four 
 
 ### Pins
 
-Press Command + P or the pin button to float a flattened snapshot of the editor image. Drag to move, scroll or pinch to zoom, and right-click to copy, set opacity, enable click-through or close. Use Enable Pin Interaction or Close All Pins in the menu bar to manage multiple pins.
+Press Command + P or choose Pin from More to float a flattened snapshot of the editor image. Drag to move, scroll or pinch to zoom, and right-click to copy, set opacity, enable click-through or close. Use Enable Pin Interaction or Close All Pins in the menu bar to manage multiple pins.
 
 Pins remain visible above other windows even after the editor closes or the original changes. Close sensitive pins before sharing your screen. Quitting releases all pins.
 
@@ -176,11 +177,11 @@ Open one PNG, JPEG, HEIC/HEIF or TIFF, paste an image or drop a file onto the ca
 
 ## Closing, undo and redo
 
-The menu bar option Clear Image on Close defaults to on. Closing releases the current image and undo history. Turning it off keeps both available via Show Editor. Save PNG closes the active document by default. The editor closes after the last document. Minimizing keeps the session open.
+The menu bar option Clear Image on Close defaults to on. Closing releases the current image and undo history. Turning it off keeps both available via Show Editor. The Save button writes a PNG and closes the active document by default. The editor closes after the last document. Minimizing keeps the session open.
 
 Before clearing, replacing or quitting with an unexported image, choose save, cancel or discard. Copy Only preserves the current unsaved state. Save a file if you need a lasting copy. Editing, undoing or redoing reactivates the prompt. A new edit after undo clears redo. Redo replays commands without storing additional image buffers.
 
-Each document retains up to 30 operations and an estimated 128 MiB of pixel data, evicting the oldest entries first. An oversized edit clears previous history and cannot itself be undone. The editor warns after such an edit. This budget excludes the current image and temporary rendering buffers.
+Each document retains up to 30 operations and an estimated 128 MiB of pixel data, evicting the oldest entries first. An oversized edit clears previous history and cannot itself be undone. Review any warnings before copying or sharing. This budget excludes the current image and temporary rendering buffers.
 
 ## Tests
 
@@ -209,13 +210,13 @@ OCR and privacy detection run locally and can miss sensitive details. Review the
 
 Report ordinary bugs with the app version, macOS version, chip and reproduction steps. Follow [SECURITY.md](SECURITY.md) for sensitive reports. Keep contributions focused, add relevant tests, describe permission changes and contribute under MIT. Use dummy data for manual checks and record untested cases.
 
-Check that both the Dock and menu bar icons appear at launch. Close the editor, reopen it from the Dock and switch languages in the toolbar. Check that the image, zoom and undo history survive a language change, and that the language persists after relaunch.
+Check that both the Dock and menu bar icons appear at launch. Close the editor, reopen it from the Dock and switch languages in the app menu. Check that the image, zoom and undo history survive a language change, and that the language persists after relaunch.
 
 1. Launch the app and check the menu bar. Check denied permission, then allowed capture. Try all four shortcuts in another app, including Esc and multiple displays.
 2. Edit a sample, copy and reopen the PNG. Inspect solid edges, crop, undo, zoom and fit.
 3. Close an unexported capture with clearing enabled. Cancel, cancel a save, then try an unwritable destination. Verify the image survives each cancellation or failure. Discard and reopen the editor. It should be empty.
 4. Disable automatic clearing. Close, reopen and undo. Quit with edits and cancel. Repeat, save successfully and check the resulting PNG. Relaunch and check preference persistence.
-5. Confirm Cancel leaves the clipboard untouched and Return copies while preserving edits. After Copy and Delete, reopen the editor and check that only the copied document was removed.
+5. Enable Always Ask. Confirm Cancel leaves the clipboard untouched and Return copies while preserving edits. After Copy and Delete, reopen the editor and check that only the copied document was removed.
 
 ## License
 
