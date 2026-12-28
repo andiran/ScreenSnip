@@ -138,6 +138,12 @@ Candidates include faces, email addresses, phone numbers, Taiwan IDs, IPv4 addre
 
 Press **Command + T** to review recognized text. Select a passage and click Copy to copy it, or leave the selection empty for the entire result. ScreenSnip does not automatically save or upload recognized text. Other local software may read the clipboard.
 
+When plugged in under normal thermal conditions with Low Power Mode off, the development build can warm up Vision once after launch using synthetic text. It may start local OCR before you press a shortcut. It waits 180 ms (700 ms during rapid image switches) on the active editor image (at least 8 MP, no annotations or undo/redo history). It starts at most once every 15 seconds, on AC power with normal thermal conditions, Low Power Mode off and no memory pressure warning. Switching away cancels pending background work. Face detection runs only on request.
+
+For some tall images with dense small text, an explicit OCR or Smart Redact command also scans overlapping regions sequentially at original resolution. This can take several seconds, or more than 20 seconds for wide pages. The status bar shows progress, and Esc cancels without changing the image. The full-image pass is preserved. Review the result for misses and overlapping or repeated items, especially on mixed layouts.
+
+OCR and Smart Redact share the latest result in memory. Edits and document switches invalidate it. Use `--vision --benchmark` for small scans and `--large-vision` for synthetic large images.
+
 Run `zsh Tests/run.sh --vision` to test OCR and detection coordinates on a synthetic image.
 
 ## Advanced capture
@@ -146,6 +152,7 @@ Open Capture Settings from More in the editor or the menu bar. Each of the four 
 
 - **Capture Window** lists apps and window titles on the current desktop. If the selected window disappears, capture stops.
 - **Repeat Last Area** keeps only the last successful selection coordinates for this session. Select again if the display ID, size or scale changes.
+- **Capturing an open menu**: open the menu, then press the area shortcut. The development build freezes the screen before you select, so the menu stays in the capture. With a capture delay, open the menu during the countdown.
 - **Capture Delay** starts after choosing a target. Choose immediate, 3, 5 or 10 seconds. Cancel from the countdown panel. The delay persists until changed.
 - **After Capture** opens the editor by default. Copy, Pin and Save PNG skip redaction and leave the current document intact. Save prompts for a destination.
 
