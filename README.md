@@ -108,9 +108,9 @@ With Always Ask enabled, press Enter (Copy Only) to copy the image and keep edit
 
 ## Recording & Documents
 
-Open this submenu from More, File or the menu bar. Switch documents by number or close the current document. Each has independent edits and history. A dot marks unexported items. Open documents remain in memory separately from capture history. Join all documents horizontally or vertically in opening order, with transparent padding and flattened annotations. The result opens separately.
+Open this submenu from More, File or the menu bar to record GIF or MP4, join images and manage documents. Switch documents by number or close the current document. Each has independent edits and history. A dot marks unexported items. Open documents remain in memory separately from capture history. Join all documents horizontally or vertically in opening order, with transparent padding and flattened annotations. The result opens separately.
 
-For scrolling captures, exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept.
+Choose **Scrolling Capture** from the menu beside Capture in the toolbar, the menu bar or File. Capture Delay does not apply. Exclude sticky headers and scroll down slowly by hand with at least 50% overlap. Check for gaps around blank areas, animations or repeating patterns. Capture stops after 120 seconds, 96 million pixels or 131,072 rows, whichever comes first. At the capacity limit, previously accepted strips are kept.
 
 Scrolling captures and vertical joins above 48 MP or 32,768 rows split into ordered pages of at most 24 MP and 16,384 rows each. Vertical joins are capped at 96 MP. Check each page before sharing. Right-click a page and choose **Save All Open Pages in Group** to save each open page as a separate numbered PNG. Existing names get a suffix. All pages stay open, including any that failed to save. Redaction previews show the selection and its surroundings. Coordinates start at the top left of the current page.
 

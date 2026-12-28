@@ -65,12 +65,59 @@ extension AppController {
         print("PASS: toolbar and zoom fit actual window in both languages, appearances and delay states")
     }
 
+    func checkScrollingMenus() {
+        let previousMenu = NSApp.mainMenu
+        let previousItem = statusItem
+        defer {
+            if previousItem == nil, let statusItem {
+                NSStatusBar.system.removeStatusItem(statusItem)
+                self.statusItem = nil
+            }
+            NSApp.mainMenu = previousMenu
+        }
+        func modes(_ menu: NSMenu) -> [Int] {
+            menu.items.filter { $0.action == #selector(startRecording(_:)) }.map(\.tag)
+        }
+        for language in [InterfaceLanguage.taiwan, .english] {
+            language.save()
+            configureMenus()
+            let file = NSApp.mainMenu!.items.compactMap(\.submenu).first { $0.title == L.file }!
+            for menu in [captureOptions.menu!, statusItem!.menu!, file] {
+                precondition(modes(menu) == [RecordMode.scroll.rawValue], "Scrolling capture missing or duplicated")
+                let index = menu.items.firstIndex { $0.action == #selector(startRecording(_:)) }!
+                let item = menu.items[index]
+                precondition(item.title == RecordMode.scroll.label + "…" && item.target === self)
+                precondition(menu.items[index - 1].isSeparatorItem && validateMenuItem(item))
+            }
+            let workspaceItems = NSMenu()
+            populateWorkspace(workspaceItems)
+            precondition(modes(workspaceItems) == [RecordMode.gif.rawValue, RecordMode.movie.rawValue])
+
+            // Open the prompt from the toolbar item, confirm its mode, then cancel before any capture.
+            var prompted = false
+            let timer = Timer(timeInterval: 0.3, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    func texts(_ view: NSView) -> [String] {
+                        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+                    }
+                    prompted = NSApp.modalWindow?.contentView.map { texts($0).contains(RecordMode.scroll.label) } ?? false
+                    NSApp.stopModal(withCode: .alertSecondButtonReturn)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            startRecording(captureOptions.menu!.items.first { $0.action == #selector(startRecording(_:)) }!)
+            precondition(prompted && regionCapture == nil && recording == nil && !prompting)
+        }
+        print("PASS: scrolling capture is in all three capture menus, not the recording submenu, and opens its prompt")
+    }
+
     func checkEditorCopy(_ image: CGImage) throws {
         configureWindow()
         let defaults = UserDefaults.standard
         let previous = defaults.string(forKey: "interfaceLanguage")
         defer { defaults.set(previous, forKey: "interfaceLanguage") }
         checkToolbarLayout()
+        checkScrollingMenus()
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         func respond(_ response: NSApplication.ModalResponse, keypad: Bool = false) {

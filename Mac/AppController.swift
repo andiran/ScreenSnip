@@ -367,6 +367,9 @@ import UniformTypeIdentifiers
         file.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
         file.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
         file.addItem(delayMenu())
+        file.addItem(.separator())
+        file.addItem(scrollingItem())
+        file.addItem(.separator())
         file.addItem(menuItem(L.pin, action: #selector(pinImage), key: "p"))
         file.addItem(.separator())
         file.addItem(menuItem(L.openImage, action: #selector(openImage), key: "o"))
@@ -418,6 +421,8 @@ import UniformTypeIdentifiers
             menu.addItem(menuItem(mode.title + suffix, action: action))
         }
         menu.addItem(delayMenu())
+        menu.addItem(.separator())
+        menu.addItem(scrollingItem())
         menu.addItem(menuItem(L.text("結束錄製", "Finish Recording"), action: #selector(stopRecording)))
         menu.addItem(menuItem(L.settings + "…", action: #selector(showSettings)))
         menu.addItem(.separator())
@@ -448,6 +453,8 @@ import UniformTypeIdentifiers
         captures.addItem(menuItem(CaptureMode.window.title, action: #selector(captureWindow)))
         captures.addItem(menuItem(CaptureMode.lastArea.title, action: #selector(repeatArea)))
         captures.addItem(delayMenu())
+        captures.addItem(.separator())
+        captures.addItem(scrollingItem())
         captureOptions.menu = captures
         captureOptions.toolTip = L.afterCapture + " · " + settings.action.title
         captureOptions.setAccessibilityLabel(L.text("截圖選項", "Capture options"))
@@ -468,6 +475,15 @@ import UniformTypeIdentifiers
         advanced.menu = more
         advanced.toolTip = L.text("更多", "More")
         advanced.setAccessibilityLabel(advanced.toolTip)
+    }
+
+    // Kept apart from the delay submenu because scrolling captures always start without a delay.
+    private func scrollingItem() -> NSMenuItem { recordingItem(.scroll) }
+
+    private func recordingItem(_ mode: RecordMode) -> NSMenuItem {
+        let item = menuItem(mode.label + "…", action: #selector(startRecording(_:)))
+        item.tag = mode.rawValue
+        return item
     }
 
     private func delayMenu() -> NSMenuItem {
@@ -1370,11 +1386,7 @@ extension AppController {
     }
 
     private func populateWorkspace(_ menu: NSMenu) {
-        for mode in RecordMode.allCases {
-            let item = menuItem(mode.label + "…", action: #selector(startRecording(_:)))
-            item.tag = mode.rawValue
-            menu.addItem(item)
-        }
+        for mode in RecordMode.allCases where mode != .scroll { menu.addItem(recordingItem(mode)) }
         menu.addItem(.separator())
         for (i, title) in [L.text("垂直拼接全部", "Stack All Vertically"), L.text("水平拼接全部", "Join All Horizontally")].enumerated() {
             let item = menuItem(title, action: #selector(joinDocuments(_:)))
