@@ -23,6 +23,8 @@
 xcode-select --install
 ```
 
+建置出來的 App 同時支援 Apple Silicon 與 Intel Mac，但本版尚未在 Intel Mac 或 macOS 13 實際執行。
+
 ### 取得原始碼
 
 以下兩種方式擇一。

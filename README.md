@@ -23,6 +23,8 @@ Run on macOS 13 or later on Apple silicon or Intel. Build with Xcode Command Lin
 xcode-select --install
 ```
 
+ScreenSnip is built for both Apple silicon and Intel Macs, but this version has not been run on an Intel Mac or macOS 13.
+
 ### Get the source
 
 Choose either method.
